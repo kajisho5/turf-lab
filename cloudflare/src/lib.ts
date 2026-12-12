@@ -7,6 +7,7 @@ export interface Env {
   ADMIN_TOKEN?: string;        // 移行・バックアップ用の管理口（secret）
   LINE_CHANNEL_TOKEN?: string; // line_push.php（secret。無ければドライラン扱い）
   SUBREQ_BUDGET?: string;      // 1回で外へ投げる上限（無料=45 / 有料=900）
+  JINA_API_KEY?: string;       // 中継（r.jina.ai）の鍵（secret）。無いと1分20件までで、中央の結果が取れない（2026-12-13）
 }
 
 /** どのサイトとして答えるか */

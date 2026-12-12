@@ -78,22 +78,23 @@ export function retryAfterMs(body: string | null): number {
   try { const j = JSON.parse(body ?? '') as { retryAfter?: unknown }; if (typeof j.retryAfter === 'number' && j.retryAfter > 0) sec = j.retryAfter; } catch { /* 本文が JSON でなければ既定の2秒 */ }
   return Math.min(8, sec) * 1000 + Math.floor(Math.random() * 700);
 }
-async function jinaOnce(url: string, htmlMode: boolean): Promise<{ b: string | null; c: number }> {
+async function jinaOnce(url: string, htmlMode: boolean, key?: string): Promise<{ b: string | null; c: number }> {
   const h: Record<string, string> = { Accept: 'text/html,application/json,*/*', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' };
   if (htmlMode) h['X-Return-Format'] = 'html';
+  if (key) h.Authorization = 'Bearer ' + key;   // 鍵があれば1分500件まで（無いと20件。Cloudflare の出口は他の人と共有なので、すぐ使い切られる）
   try {
     const r = await fetch('https://r.jina.ai/' + url, { headers: h, signal: AbortSignal.timeout(30000) });
     return { b: await r.text(), c: r.status };
   } catch { return { b: null, c: 0 }; }
 }
-async function jina(url: string, htmlMode: boolean): Promise<{ b: string | null; c: number }> {
+async function jina(url: string, htmlMode: boolean, key?: string): Promise<{ b: string | null; c: number }> {
   const t0 = Date.now();
-  let r = await jinaOnce(url, htmlMode);
+  let r = await jinaOnce(url, htmlMode, key);
   while (r.c === 429) {
     const w = retryAfterMs(r.b);
     if (Date.now() - t0 + w > JINA_WAIT_TOTAL_MS) break;
     await sleep(w);
-    r = await jinaOnce(url, htmlMode);
+    r = await jinaOnce(url, htmlMode, key);
   }
   return r;
 }
@@ -124,14 +125,14 @@ export async function proxyGet(env: Env, url: string, diag = false): Promise<Res
   }
 
   // ② 中継（r.jina.ai）
-  let { b: jbody, c: jcode } = await jina(url, true);
+  let { b: jbody, c: jcode } = await jina(url, true, env.JINA_API_KEY);
   if (!(jbody !== null && jcode === 200 && jbody.length > 1000)) {
-    const j2 = await jina(url, false);
+    const j2 = await jina(url, false, env.JINA_API_KEY);
     if (j2.b !== null && j2.c === 200 && j2.b.length > (jbody ?? '').length) { jbody = j2.b; jcode = j2.c; }
   }
   if (diag) {
     return resp(JSON.stringify({
-      direct_code: d.code, direct_len: d.body ? d.body.length : -1, jina_code: jcode, jina_len: jbody !== null ? jbody.length : -1,
+      direct_code: d.code, direct_len: d.body ? d.body.length : -1, jina_key: !!env.JINA_API_KEY, jina_code: jcode, jina_len: jbody !== null ? jbody.length : -1,
       jina_err: jbody === null ? 'curl_false' : jbody.slice(0, 120),
     }), 200, { ...h0, 'Content-Type': 'application/json' });
   }
