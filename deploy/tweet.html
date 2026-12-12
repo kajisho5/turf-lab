@@ -6756,6 +6756,22 @@ async function checkRace(pr, _tn){
       if(_rt<2) await new Promise(r=>setTimeout(r, 1100*(_rt+1)));   // レート制限対策のバックオフ
     }
   }
+  /* ★結果ページが取れない時は、保存済みの結果を使う（2026-12-13）★
+     中央の結果ページは、うちのサーバーから取れない日がある。昼の的中速報の回が取った結果や、
+     外から手で入れた結果（Muse 等。自動投稿の /result）が results に入っていれば、それで答え合わせする。 */
+  let _fromStore=false;
+  if(pr.race_id && !resRows.length && !cancelReason){
+    try{
+      const _g=await fetch(`results.php?action=get&ids=${encodeURIComponent(pr.race_id)}&_=${Date.now()}`,{cache:"no-store"}).then(r=>r.ok?r.json():null);
+      const _b=_g&&_g.results&&!Array.isArray(_g.results)?_g.results[pr.race_id]:null;
+      if(_b && _b.ranks && _b.pays && (_b.pays.tansho||[]).length){
+        const _fin={}; (_b.finishers||[]).forEach(f=>{ if(f&&f.num!=null) _fin[String(f.num)]=f; });
+        resRows=Object.keys(_b.ranks).map(n=>{ const f=_fin[n]||{}; return { rank:+_b.ranks[n], num:+n, name:f.name||null, jockey:f.jockey||null, pop:f.pop!=null?f.pop:null, waku:f.waku!=null?f.waku:null }; }).filter(r=>r.rank>0);
+        pay=Object.assign({tansho:[],fukusho:[],umaren:[],umatan:[],wide:[],fuku3:[],tan3:[]}, _b.pays);
+        _fromStore=resRows.length>0;
+      }
+    }catch(_){}
+  }
   const byNum={}; resRows.forEach(r=>byNum[String(r.num)]=r);
   const marks=(pr.marks||[]).map(mk=>({ ...mk, rank:(byNum[String(mk.num)]?byNum[String(mk.num)].rank:null),
     waku:(mk.waku!=null?mk.waku:(byNum[String(mk.num)]&&byNum[String(mk.num)].waku!=null?byNum[String(mk.num)].waku:null)) }));
@@ -6786,7 +6802,7 @@ async function checkRace(pr, _tn){
      ★netkeibaへの取得は増やさない★ ここで既に取得済みのものを保存するだけ。
      fire-and-forget（失敗しても答え合わせの表示には影響させない）。 */
   try{
-    if(pr.race_id && _result.decided && pay && resRows.length){
+    if(pr.race_id && _result.decided && pay && resRows.length && !_fromStore){   // 保存済みから読んだものは保存し直さない（手で入れた印を消さない）
       const _ranks={}; resRows.forEach(r=>{ if(r.rank!=null) _ranks[String(r.num)]=r.rank; });
       /* ★2026-08-01: 全馬の騎手・人気・馬名も保存する★
          これまで着順(ranks={馬番:着順})しか残しておらず、「戸崎が1番人気の時」

@@ -30,6 +30,7 @@ import { runHits, rememberMorning } from "./hits.js";
 import { runGrades, saveGrades } from "./grade.js";
 import { wakeDeploy, tokenDaysLeft } from "./wake.js";
 import { runWarm } from "./warm.js";
+import { saveManual, missingList } from "./manual.js";
 import { STEPS, loadStage, saveStage, listStages, running, storedPredictions, storedResults, gateFetch, gateGen, saveGen, loadGen, queueJob, runJobs, listJobs, earlyFetchTime, isNoRace } from "./stages.js";
 import { jst, isRehearsalTime, retryKind, stateOf, markStart, saveState, loadState, runRetry, rehearsal, runLate, runAsk, queueAsk, errsOf, weeklyTarget, claimWeekly, weeklyDone } from "./guard.js";
 const MODES = ["nar", "jra"];               // 中央は開催が無ければ0件で自然にスキップ
@@ -278,6 +279,17 @@ export default {
        /stage?key=K[&date=YYYYMMDD]                          … その日の段階の状態を見る（何も動かさない）
        /stage?key=K&kind=morning|evening&mode=nar|jra&step=fetch|gen|post|all[&date=][&force=1][&accept=1]&go=1
                                                              … 次の10分ごとの回で、その段階を1回動かす */
+    /* 結果を手で入れる（Muse などが netkeiba から拾ったもの。src/manual.js）。投稿はしない。
+       /result?key=K&date=YYYYMMDD&mode=jra                    … 結果がまだ無いレースと、入れる URL のひな形を見る
+       /result?key=K&rid=…&order=5-3-12-…&tan=5:490&fuku=5:150,3:220,12:310[&umaren=…&wide=…&umatan=…&fuku3=…&tan3=…][&force=1] … 入れる */
+    if (url.pathname.endsWith("/result")) {
+      if (!env.TRIGGER_KEY || url.searchParams.get("key") !== env.TRIGGER_KEY) return json({ error: "forbidden (key不一致)" }, 403);
+      const qo = Object.fromEntries(url.searchParams);
+      try {
+        if (!qo.rid) return json(await missingList(url.origin, true, qo.date || jst(Date.now()).date, qo.mode || "jra"));
+        return json(await saveManual(qo));
+      } catch (e) { return json({ ok: false, error: String(e && e.message || e) }, 400); }
+    }
     if (url.pathname.endsWith("/stage")) {
       if (!env.TRIGGER_KEY || url.searchParams.get("key") !== env.TRIGGER_KEY) return json({ error: "forbidden (key不一致)" }, 403);
       try {
