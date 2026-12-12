@@ -601,11 +601,18 @@ async function renderOne(browser, env, kind, mode, date, extra) {
   try {
     const u = `${env.TWEET_URL}?auto=${kind}&mode=${mode}` + (date ? `&date=${date}` : "") + (extra || "");
     await page.goto(u, { waitUntil: "domcontentloaded", timeout: 90000 });
-    const out = await page.waitForFunction(
-      () => (window.__autoOut && (window.__autoOut.ok === true || window.__autoOut.ok === false)) ? window.__autoOut : null,
-      { timeout: RENDER_TIMEOUT_MS, polling: 2000 }
-    ).then(h => h.jsonValue());
-    return out || { ok: false, error: "no __autoOut" };
+    /* ★待ち方（2026-12-13）★ waitForFunction で長く待つと、ブラウザとのやり取り1回の上限（約3分）で
+       「Runtime.callFunctionOn timed out」になって落ちる。中央の結果は中継で1件10秒ほどかかり、30レースで5分を超える。
+       短い問い合わせを2秒おきに繰り返して、全体で RENDER_TIMEOUT_MS まで待つ。 */
+    const t0 = Date.now();
+    let out = null;
+    while (Date.now() - t0 < RENDER_TIMEOUT_MS) {
+      out = await page.evaluate(() => (window.__autoOut && (window.__autoOut.ok === true || window.__autoOut.ok === false)) ? window.__autoOut : null);
+      if (out) break;
+      await new Promise(r => setTimeout(r, 2000));
+    }
+    if (!out) return { ok: false, error: `${Math.round(RENDER_TIMEOUT_MS / 60000)}分待っても終わらない` };
+    return out;
   } catch (e) {
     return { ok: false, error: String(e && e.message || e) };
   } finally {

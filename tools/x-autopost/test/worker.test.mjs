@@ -44,6 +44,7 @@ globalThis.__pp = { launch: async () => ({
   newPage: async () => { let u = ""; return {
     goto: async (x) => { u = x; opened.push(x.replace(/^.*\?/, "")); },
     waitForFunction: async () => ({ jsonValue: async () => pageOut(u) }),
+    evaluate: async () => pageOut(u),
     close: async () => {} }; },
   close: async () => {} }) };
 // stage=fetch: 朝は「場のカードの数」だけ場の予想を、夜は1レースの予想と結果を保存したことにする（holes＝保存しないレースの数）
