@@ -33,7 +33,7 @@ function fakeDB() {
     async all() {
       if (/FROM predictions/.test(sql)) return { results: preds.filter(p => p.date === a[0] && p.mode === a[1]).map(p => ({ k: `${p.date}_${p.mode}_${p.tc}`, body: JSON.stringify(p) })) };
       if (/FROM results/.test(sql)) return { results: a.filter(x => results.has(x)).map(k => ({ k })) };
-      if (/FROM xpost_log WHERE k LIKE 'job:%'/.test(sql)) return { results: [...t.values()].filter(r => r.k.startsWith("job:") && (r.date === a[0] || r.date === a[1])) };
+      if (/FROM xpost_log WHERE k LIKE 'job:%'/.test(sql)) return { results: [...t.values()].filter(r => r.k.startsWith("job:") && r.date >= a[0] && r.date <= a[1]) };
       if (/FROM xpost_log WHERE k LIKE \?/.test(sql)) { const p = a[0].replace("%", ""); return { results: [...t.values()].filter(r => r.k.startsWith(p)) }; }
       return { results: [] }; } }; return st; } };
   return db;
@@ -221,7 +221,9 @@ const stg = async (env, d, kind, mode) => JSON.parse(((await env.DB.prepare("SEL
   const q = await get("key=sample-key&kind=morning&mode=nar&step=fetch&date=" + new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, "") + "&go=1");
   eq("依頼できる", [q.queued, q.steps], [true, ["fetch"]]);
   eq("待っている依頼は重ねない", (await get(q.date && ("key=sample-key&kind=morning&mode=nar&step=fetch&date=" + q.date + "&go=1"))).refused, true);
-  eq("2日前は断る", (await get("key=sample-key&kind=morning&mode=nar&step=all&date=20261110&go=1")).refused, true); }
+  eq("投稿を含む依頼は2日前を断る", (await get("key=sample-key&kind=morning&mode=nar&step=all&date=" + new Date(Date.now() + 9 * 3600e3 - 2 * 86400e3).toISOString().slice(0, 10).replace(/-/g, "") + "&go=1")).refused, true);
+  eq("取得だけなら5日前も頼める", (await get("key=sample-key&kind=evening&mode=jra&step=fetch&date=" + new Date(Date.now() + 9 * 3600e3 - 5 * 86400e3).toISOString().slice(0, 10).replace(/-/g, "") + "&go=1")).queued, true);
+  eq("9日前は断る", (await get("key=sample-key&kind=evening&mode=jra&step=fetch&date=" + new Date(Date.now() + 9 * 3600e3 - 9 * 86400e3).toISOString().slice(0, 10).replace(/-/g, "") + "&go=1")).refused, true); }
 // 15) 依頼の実行（runJobs）: 取得だけ頼めば取得だけ、続けて all なら生成と投稿。投稿済みのあとは all を断る
 { reset(); const env = mkEnv(); env.TRIGGER_KEY = "sample-key"; outs = { nar: morningOut(1), jra: noRace };
   const get = async (q) => JSON.parse(await (await w.fetch(new Request("https://example.test/stage?" + q), env)).text());

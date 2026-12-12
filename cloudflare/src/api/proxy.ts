@@ -67,13 +67,35 @@ export async function directFetch(url: string, timeoutMs = 20000): Promise<{ ok:
   }
 }
 
-async function jina(url: string, htmlMode: boolean): Promise<{ b: string | null; c: number }> {
+/* ★2026-12-13★ 中継（r.jina.ai）が「混んでいるので○秒待って」（429）を返したら、その秒数だけ待って取り直す。
+   中央（race.netkeiba.com）は直接だと 400 なので中継しか道が無い。夜の答え合わせは30レース前後を続けて頼むため、
+   429 で即あきらめていた結果、12/5・12/6・12/12 の中央の夜は結果が半分ほどしか取れず、投稿が止まった。
+   待つのは1回あたり最大8秒、合わせて最大25秒まで（ページ側の待ち時間に収める）。 */
+const JINA_WAIT_TOTAL_MS = 25000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export function retryAfterMs(body: string | null): number {
+  let sec = 2;
+  try { const j = JSON.parse(body ?? '') as { retryAfter?: unknown }; if (typeof j.retryAfter === 'number' && j.retryAfter > 0) sec = j.retryAfter; } catch { /* 本文が JSON でなければ既定の2秒 */ }
+  return Math.min(8, sec) * 1000 + Math.floor(Math.random() * 700);
+}
+async function jinaOnce(url: string, htmlMode: boolean): Promise<{ b: string | null; c: number }> {
   const h: Record<string, string> = { Accept: 'text/html,application/json,*/*', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' };
   if (htmlMode) h['X-Return-Format'] = 'html';
   try {
     const r = await fetch('https://r.jina.ai/' + url, { headers: h, signal: AbortSignal.timeout(30000) });
     return { b: await r.text(), c: r.status };
   } catch { return { b: null, c: 0 }; }
+}
+async function jina(url: string, htmlMode: boolean): Promise<{ b: string | null; c: number }> {
+  const t0 = Date.now();
+  let r = await jinaOnce(url, htmlMode);
+  while (r.c === 429) {
+    const w = retryAfterMs(r.b);
+    if (Date.now() - t0 + w > JINA_WAIT_TOTAL_MS) break;
+    await sleep(w);
+    r = await jinaOnce(url, htmlMode);
+  }
+  return r;
 }
 
 /** proxy.php 本体。他のモジュール（race.php相当など）からも使えるよう、結果だけ返す版 */

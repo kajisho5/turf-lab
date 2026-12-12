@@ -190,6 +190,7 @@ export async function loadGen(env, date, kind, mode) {
 /* ---------- 依頼（手で段階を動かす）。10分ごとの回が1件ずつ動かす ---------- */
 const jobKey = (date, kind, mode) => `job:${date}:${kind}:${mode}`;
 const yday = (ms) => new Date((Number(ms) || Date.now()) + 9 * 3600e3 - 86400e3).toISOString().slice(0, 10).replace(/-/g, "");
+const daysAgo = (ms, n) => new Date((Number(ms) || Date.now()) + 9 * 3600e3 - n * 86400e3).toISOString().slice(0, 10).replace(/-/g, "");
 const today = (ms) => new Date((Number(ms) || Date.now()) + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, "");
 /** step … "fetch"|"gen"|"post"|"all"（all＝足りない段階から最後まで）。force＝済みの取得・生成をやり直す（投稿済みは何をしても出し直さない） */
 export async function queueJob(env, ms, { kind, mode, date, step, force, accept }) {
@@ -199,7 +200,9 @@ export async function queueJob(env, ms, { kind, mode, date, step, force, accept 
   const steps = step === "all" || !step ? STEPS.slice() : STEPS.includes(step) ? [step] : null;
   if (!steps) return { refused: true, reason: "step は fetch・gen・post・all のどれか" };
   const d = String(date || today(ms));
-  if (d !== today(ms) && d !== yday(ms)) return { refused: true, reason: "日付は今日か昨日だけ" };
+  /* 取得・生成は8日前まで頼める（取り損ねた結果を後から入れ直す用。2026-12-13）。投稿を含む依頼は今日か昨日だけ */
+  if (!/^\d{8}$/.test(d) || d > today(ms) || d < daysAgo(ms, 8)) return { refused: true, reason: "日付は今日から8日前まで" };
+  if (steps.includes("post") && d !== today(ms) && d !== yday(ms)) return { refused: true, reason: "投稿を含む依頼は今日か昨日だけ（それより前は step=fetch か gen）" };
   const st = await loadStage(env, d, kind, mode);
   if (steps.includes("post") && st.post && (st.post.s === "ok" || st.post.s === "part")) return { refused: true, reason: "もう投稿しています（二重には出しません）", state: st };
   await env.DB.prepare(HITS_DDL).run();
@@ -214,7 +217,7 @@ export async function queueJob(env, ms, { kind, mode, date, step, force, accept 
 export async function runJobs(env, ms, run, notify) {
   if (!env.DB) return null;
   await env.DB.prepare(HITS_DDL).run();
-  const rs = await env.DB.prepare("SELECT k, body FROM xpost_log WHERE k LIKE 'job:%' AND (date=? OR date=?) ORDER BY ts").bind(today(ms), yday(ms)).all();
+  const rs = await env.DB.prepare("SELECT k, body FROM xpost_log WHERE k LIKE 'job:%' AND date>=? AND date<=? ORDER BY ts").bind(daysAgo(ms, 8), today(ms)).all();
   for (const row of (rs && rs.results) || []) {
     let j = null; try { j = JSON.parse(row.body); } catch { continue; }
     if (!j || j.done) continue;
