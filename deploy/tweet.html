@@ -4297,10 +4297,12 @@ async function runAll(){
         _slots[i]={ no:r.no, name:(r.name||""), track:trackName, race_id:r.race_id, post:(r.post||null), marks:[], field:0, firmO:null, firm1:null, hasOdds:false, skip:true, skipReason:"発走済み" };
         totalDone++; return;
       }
-      for(let _t=0;_t<3;_t++){
+      /* ★2026-12-13 3回→5回★ 12/13 朝、中央の1レースだけ出馬表が3回とも取れず印なしになり、朝の投稿が止まった。
+         待ちを長めにして5回まで取り直す（最長で合わせて約13秒）。 */
+      for(let _t=0;_t<5;_t++){
         try{ const html=await fetchDecoded(shutubaURL(r.race_id)); res=await scoreRace(html, r, trackName); if(res && (res.skip || (res.marks && res.marks.length))) break; }
         catch(e){ res={ no:r.no, name:(r.name||""), track:trackName, race_id:r.race_id, marks:[], field:0, err:true }; }
-        if(_t<2) await new Promise(rr=>setTimeout(rr, 900*(_t+1)));   // レート制限対策のバックオフ
+        if(_t<4) await new Promise(rr=>setTimeout(rr, 900*(_t+1)));   // レート制限対策のバックオフ
       }
       _slots[i]=freezeStarted(res, date, tc, prevPred); totalDone++;
       $("#status").innerHTML=`<span class="prog">取得中… ${trackName} （全体 ${totalDone}/${totalRaces}）</span>`;
