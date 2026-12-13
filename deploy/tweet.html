@@ -6741,7 +6741,24 @@ async function checkRace(pr, _tn){
   // 新馬戦など予想対象外はそのまま返す（賭けてないので答え合わせ不要）
   if(pr.skip){ return { no:pr.no, name:pr.name, track:pr.track, race_id:pr.race_id, marks:[], top3:[], pay:null, hits:null, decided:false, skip:true, skipReason:pr.skipReason }; }
   let resRows=[], pay=null, cancelReason=null;
+  /* ★保存済みの結果があれば、それを先に使う（2026-12-13）★
+     中央の結果ページは、うちのサーバーから取れない日がある（取りに行くと1件数十秒かかる日もある）。
+     保存済み＝着順と単勝・複勝の払戻がそろって確定したものだけなので、取り直さずに使う。昼の的中速報の回が取った結果や、
+     外から手で入れた結果（Muse 等。自動投稿の /result）が results に入っていれば、それで答え合わせする。 */
+  let _fromStore=false;
   if(pr.race_id){
+    try{
+      const _g=await fetch(`results.php?action=get&ids=${encodeURIComponent(pr.race_id)}&_=${Date.now()}`,{cache:"no-store"}).then(r=>r.ok?r.json():null);
+      const _b=_g&&_g.results&&!Array.isArray(_g.results)?_g.results[pr.race_id]:null;
+      if(_b && _b.ranks && _b.pays && (_b.pays.tansho||[]).length){
+        const _fin={}; (_b.finishers||[]).forEach(f=>{ if(f&&f.num!=null) _fin[String(f.num)]=f; });
+        resRows=Object.keys(_b.ranks).map(n=>{ const f=_fin[n]||{}; return { rank:+_b.ranks[n], num:+n, name:f.name||null, jockey:f.jockey||null, pop:f.pop!=null?f.pop:null, waku:f.waku!=null?f.waku:null }; }).filter(r=>r.rank>0);
+        pay=Object.assign({tansho:[],fukusho:[],umaren:[],umatan:[],wide:[],fuku3:[],tan3:[]}, _b.pays);
+        _fromStore=resRows.length>0;
+      }
+    }catch(_){}
+  }
+  if(pr.race_id && !_fromStore){
     for(let _rt=0;_rt<3;_rt++){
       try{
         let html=await fetchDecoded(resultURL(pr.race_id));
@@ -6757,22 +6774,6 @@ async function checkRace(pr, _tn){
       }catch(e){ resRows=[]; }
       if(_rt<2) await new Promise(r=>setTimeout(r, 1100*(_rt+1)));   // レート制限対策のバックオフ
     }
-  }
-  /* ★結果ページが取れない時は、保存済みの結果を使う（2026-12-13）★
-     中央の結果ページは、うちのサーバーから取れない日がある。昼の的中速報の回が取った結果や、
-     外から手で入れた結果（Muse 等。自動投稿の /result）が results に入っていれば、それで答え合わせする。 */
-  let _fromStore=false;
-  if(pr.race_id && !resRows.length && !cancelReason){
-    try{
-      const _g=await fetch(`results.php?action=get&ids=${encodeURIComponent(pr.race_id)}&_=${Date.now()}`,{cache:"no-store"}).then(r=>r.ok?r.json():null);
-      const _b=_g&&_g.results&&!Array.isArray(_g.results)?_g.results[pr.race_id]:null;
-      if(_b && _b.ranks && _b.pays && (_b.pays.tansho||[]).length){
-        const _fin={}; (_b.finishers||[]).forEach(f=>{ if(f&&f.num!=null) _fin[String(f.num)]=f; });
-        resRows=Object.keys(_b.ranks).map(n=>{ const f=_fin[n]||{}; return { rank:+_b.ranks[n], num:+n, name:f.name||null, jockey:f.jockey||null, pop:f.pop!=null?f.pop:null, waku:f.waku!=null?f.waku:null }; }).filter(r=>r.rank>0);
-        pay=Object.assign({tansho:[],fukusho:[],umaren:[],umatan:[],wide:[],fuku3:[],tan3:[]}, _b.pays);
-        _fromStore=resRows.length>0;
-      }
-    }catch(_){}
   }
   const byNum={}; resRows.forEach(r=>byNum[String(r.num)]=r);
   const marks=(pr.marks||[]).map(mk=>({ ...mk, rank:(byNum[String(mk.num)]?byNum[String(mk.num)].rank:null),

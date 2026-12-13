@@ -31,6 +31,7 @@ import { runGrades, saveGrades } from "./grade.js";
 import { wakeDeploy, tokenDaysLeft } from "./wake.js";
 import { runWarm } from "./warm.js";
 import { saveManual, missingList } from "./manual.js";
+import { saveCard } from "./card.js";
 import { STEPS, loadStage, saveStage, listStages, running, storedPredictions, storedResults, gateFetch, gateGen, saveGen, loadGen, queueJob, runJobs, listJobs, earlyFetchTime, isNoRace } from "./stages.js";
 import { jst, isRehearsalTime, retryKind, stateOf, markStart, saveState, loadState, runRetry, rehearsal, runLate, runAsk, queueAsk, errsOf, weeklyTarget, claimWeekly, weeklyDone } from "./guard.js";
 const MODES = ["nar", "jra"];               // 中央は開催が無ければ0件で自然にスキップ
@@ -288,6 +289,25 @@ export default {
       try {
         if (!qo.rid) return json(await missingList(url.origin, true, qo.date || jst(Date.now()).date, qo.mode || "jra"));
         return json(await saveManual(qo));
+      } catch (e) { return json({ ok: false, error: String(e && e.message || e) }, 400); }
+    }
+    /* 出馬表（馬柱5走）を手で入れる（Muse などが netkeiba から写したもの。src/card.js）。投稿はしない。
+       /card?key=K&date=YYYYMMDD&mode=jra   … 予想が欠けている（印なし）レースを見る
+       /card?key=K&rid=…&name=…&course=芝1600&going=良&post=13:20&h1=…&p1=…&h2=…&p2=…[&force=1] … 入れる
+       GET の URL が長すぎる時は、同じ中身を JSON で POST してもよい */
+    if (url.pathname.endsWith("/card")) {
+      if (!env.TRIGGER_KEY || url.searchParams.get("key") !== env.TRIGGER_KEY) return json({ error: "forbidden (key不一致)" }, 403);
+      try {
+        let qo = Object.fromEntries(url.searchParams);
+        if (req.method === "POST") { const b = await req.json().catch(() => null); if (b && typeof b === "object") qo = { ...qo, ...b }; }
+        if (!qo.rid) {
+          const d = qo.date || jst(Date.now()).date, mode = qo.mode || "jra";
+          const store = await storedPredictions(env, d, mode);
+          const missing = [];
+          store.forEach(t => t.races.forEach(r => { if (r.rid && !r.skip && !r.pred) missing.push({ rid: r.rid, track: t.trackName, no: r.no, netkeiba: `${mode === "nar" ? "https://nar.netkeiba.com" : "https://race.netkeiba.com"}/race/shutuba_past.html?race_id=${r.rid}` }); }));
+          return json({ ok: true, date: d, mode, missing, note: "missing のレースを入れたら、/stage?…&kind=morning&mode=" + mode + "&step=all&force=1&go=1 で作り直して投稿" });
+        }
+        return json(await saveCard(env, qo));
       } catch (e) { return json({ ok: false, error: String(e && e.message || e) }, 400); }
     }
     if (url.pathname.endsWith("/stage")) {

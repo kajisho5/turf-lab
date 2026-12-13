@@ -118,12 +118,28 @@ export async function proxyGet(env: Env, url: string, diag = false): Promise<Res
     return resp(cached.body, cached.code, h);
   }
 
+  /* ★手で入れたページ（2026-12-13）★ Muse などが netkeiba を見て写した出馬表（自動投稿の /card で入る）。
+     自分で取れない日の代わり。入っていれば取りに行かずにそれを返す（中継は遅く、残高切れの日もある） */
+  try {
+    const man = await env.DB.prepare('SELECT ctype, body FROM manual_page WHERE k=?').bind(await sha1(url)).first<{ ctype: string; body: string }>();
+    if (man && man.body) return resp(new TextEncoder().encode(man.body), 200, { ...base, 'X-Proxy-Cache': 'manual', 'Content-Type': man.ctype || 'text/html; charset=UTF-8' });
+  } catch { /* 表がまだ無ければ使わない */ }
+
   const d = await directFetch(url);
   const h0: Record<string, string> = { ...base };
   if (d.ctype) h0['Content-Type'] = d.ctype;
   if (d.ok && d.body) {
     await cacheWrite(env, url, d.code, d.ctype, d.body);
     return resp(d.body, d.code, { ...h0, 'X-Proxy-Cache': 'miss' });
+  }
+
+  /* ★馬柱ページは3時間以内の控えがあれば中継に行かない（2026-12-13）★
+     中継は遅く（1件数十秒）、残高切れの日もある。馬柱は同じ日のうちはほぼ変わらない（馬体重・取消くらい）ので、
+     作り直しのたびに36レース分を中継で取り直して7分で打ち切られるより、控えを使う */
+  if (!volatile && cached && /shutuba_past\.html/.test(url) && cached.age < 3 * 3600 && cached.code >= 200 && cached.code < 400 && cached.body.length > 5000) {
+    const h: Record<string, string> = { ...h0, 'X-Proxy-Cache': 'stale-quick' };
+    if (cached.ctype) h['Content-Type'] = cached.ctype;
+    return resp(cached.body, 200, h);
   }
 
   // ② 中継（r.jina.ai）
