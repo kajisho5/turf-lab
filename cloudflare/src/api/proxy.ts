@@ -90,6 +90,8 @@ async function jinaOnce(url: string, htmlMode: boolean, key?: string): Promise<{
 async function jina(url: string, htmlMode: boolean, key?: string): Promise<{ b: string | null; c: number }> {
   const t0 = Date.now();
   let r = await jinaOnce(url, htmlMode, key);
+  /* 鍵の残高切れ（402）・鍵が無効（401）なら、鍵なしで頼み直す（12/13 朝、鍵の無料分を使い切って中央の出馬表が取れなくなった） */
+  if (key && (r.c === 402 || r.c === 401)) { console.error('jina key', r.c); key = undefined; r = await jinaOnce(url, htmlMode); }
   while (r.c === 429) {
     const w = retryAfterMs(r.b);
     if (Date.now() - t0 + w > JINA_WAIT_TOTAL_MS) break;
