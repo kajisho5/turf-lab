@@ -9,7 +9,7 @@ const SITE = "https://seventh-well.com/odds";
 export const WARM_MAX = 6, WARM_GAP_MS = 3000;
 const b64u = s => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const jstParts = ms => { const j = new Date((Number(ms) || Date.now()) + 9 * 3600e3); return { h: j.getUTCHours(), m: j.getUTCMinutes(), date: j.toISOString().slice(0, 10).replace(/-/g, "") }; };
-const cardURL = rid => `https://race.netkeiba.com/race/shutuba_past.html?race_id=${rid}`;
+export const cardURL = rid => `https://race.netkeiba.com/race/shutuba_past.html?race_id=${rid}`;
 /** 馬番まで入った馬柱ページか（枠順が決まる前のページは数えない） */
 export const isCard = r => !!r.ok && r.text.length > 20000 && (r.text.match(/class="Waku"[^>]*>\s*\d/g) || []).length >= 3;
 const jstDay = (ms, add = 0) => new Date((Number(ms) || Date.now()) + 9 * 3600e3 + add * 86400e3).toISOString().slice(0, 10).replace(/-/g, "");
@@ -27,7 +27,7 @@ export function pickWarm(rids, done, slot, max = WARM_MAX) {
   const s = ((Number(slot) || 0) % left.length + left.length) % left.length;
   return left.slice(s).concat(left.slice(0, s)).slice(0, max);
 }
-async function via(url, refresh) {
+export async function via(url, refresh) {
   try {
     const h = await fetch(`${SITE}/proxy.php?u=${b64u(url)}${refresh ? "&refresh=1" : ""}&_=${Date.now()}`);
     const t = h.ok ? await h.text() : "";
