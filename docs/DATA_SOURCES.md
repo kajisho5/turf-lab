@@ -127,7 +127,7 @@ rid = YYYY(4) + TC(2) + MMDD(4) + RR(2)
 | 船橋 | 43 | | | | |
 | 大井 | 44 | | | | |
 
-※ CLAUDE.md には帯広=11 とあるが `nar_data_pipeline.py` の TRACK_CODE は '帯広ば':'65'。
+※ `nar_data_pipeline.py` の TRACK_CODE は '帯広ば':'65'。
 　 **ばんえいは平地と別物なので、全ての検証で除外する。**
 
 payback.csv のキー = **(場名, YYYYMMDD, R番号ゼロ埋め無し)**。rid とは別なので変換が要る。
