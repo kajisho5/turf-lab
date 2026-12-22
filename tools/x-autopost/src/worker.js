@@ -29,7 +29,7 @@ import { toThread, mergePosts, MAX_MEDIA } from "./posts.js";
 import { runHits, rememberMorning } from "./hits.js";
 import { runGrades, saveGrades } from "./grade.js";
 import { wakeDeploy, tokenDaysLeft } from "./wake.js";
-import { runWarm } from "./warm.js";
+import { runWarm, runWarmNext, runWarmResults } from "./warm.js";
 import { saveManual, missingList } from "./manual.js";
 import { saveCard } from "./card.js";
 import { STEPS, loadStage, saveStage, listStages, running, storedPredictions, storedResults, gateFetch, gateGen, saveGen, loadGen, queueJob, runJobs, listJobs, earlyFetchTime, isNoRace } from "./stages.js";
@@ -169,13 +169,15 @@ export default {
             if (g.posted.length) console.log("autopost grade", JSON.stringify(g));
           } catch (e) { console.error("grade", String(e && e.message || e)); }
         }
-        if (env.HITS !== "1") return;
-        try {
+        if (env.HITS === "1") try {
           // big＝高配当の的中（単勝1,000円以上）を画像つきの単独の投稿で出す。止める時は BIGHIT="0"
           const r = await runHits(env, (text, toId) => createTweet(env, text, [], toId), { dry: env.DRYRUN === "1",
             big: (race, mode, date, st) => postCard(env, mode, date, `&type=hit&rid=${race.rid}&st=${st.played}-${st.won}`, st.text) });
           if (r.checked || r.posted.length || r.big.length) console.log("autopost hits", JSON.stringify(r));
         } catch (e) { console.error("hits", String(e && e.message || e)); }
+        // 中央の取り置き（投稿はしない。src/warm.js）。結果＝17:00〜22:20、翌日の馬柱＝12:00〜21:50。時間がかかるので最後に回す
+        try { const w = await runWarmResults(env, event.scheduledTime); if (w && w.tried) console.log("autopost warm-results", JSON.stringify(w)); } catch (e) { console.error("warm-results", String(e && e.message || e)); }
+        try { const w = await runWarmNext(env, event.scheduledTime); if (w && !w.none) console.log("autopost warm-next", JSON.stringify(w)); } catch (e) { console.error("warm-next", String(e && e.message || e)); }
       })());
       return;
     }

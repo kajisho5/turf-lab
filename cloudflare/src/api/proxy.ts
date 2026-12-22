@@ -8,6 +8,8 @@ import { Ctx, Env, resp, json, q, sha1, nowSec, readJson, toAB } from '../lib';
 
 const TTL_FRESH = 90;
 const TTL_STALE = 21600;
+const TTL_CARD = 30 * 3600;     // 馬柱の控えを使ってよい長さ（前日の昼に取った分を、翌日の朝に使うため）
+const TTL_CARD_REFRESH = 2 * 3600;   // refresh=1（控えを新しくする回）の時に、控えで済ませてよい長さ
 const TTL_FINAL = 14 * 86400;   // 払戻まで入った結果のページ（もう変わらない）を取っておく長さ
 
 /* 結果のページで、単勝の払戻の行まで入っているか（＝確定済み。あとから変わらない）。
@@ -78,20 +80,23 @@ export function retryAfterMs(body: string | null): number {
   try { const j = JSON.parse(body ?? '') as { retryAfter?: unknown }; if (typeof j.retryAfter === 'number' && j.retryAfter > 0) sec = j.retryAfter; } catch { /* 本文が JSON でなければ既定の2秒 */ }
   return Math.min(8, sec) * 1000 + Math.floor(Math.random() * 700);
 }
-async function jinaOnce(url: string, htmlMode: boolean, key?: string): Promise<{ b: string | null; c: number }> {
+async function jinaOnce(url: string, htmlMode: boolean, key?: string, timeoutMs = 30000): Promise<{ b: string | null; c: number }> {
   const h: Record<string, string> = { Accept: 'text/html,application/json,*/*', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' };
   if (htmlMode) h['X-Return-Format'] = 'html';
   if (key) h.Authorization = 'Bearer ' + key;   // 鍵があれば1分500件まで（無いと20件。Cloudflare の出口は他の人と共有なので、すぐ使い切られる）
   try {
-    const r = await fetch('https://r.jina.ai/' + url, { headers: h, signal: AbortSignal.timeout(30000) });
+    const r = await fetch('https://r.jina.ai/' + url, { headers: h, signal: AbortSignal.timeout(timeoutMs) });
     return { b: await r.text(), c: r.status };
   } catch { return { b: null, c: 0 }; }
 }
-async function jina(url: string, htmlMode: boolean, key?: string): Promise<{ b: string | null; c: number }> {
+/* 鍵が使えない（残高切れ・無効）と分かったら、10分は鍵を付けずに頼む（毎回断られてから頼み直すと倍の時間がかかる） */
+let keyDeadUntil = 0;
+async function jina(url: string, htmlMode: boolean, key0?: string): Promise<{ b: string | null; c: number }> {
   const t0 = Date.now();
+  let key = Date.now() < keyDeadUntil ? undefined : key0;
   let r = await jinaOnce(url, htmlMode, key);
   /* 鍵の残高切れ（402）・鍵が無効（401）なら、鍵なしで頼み直す（12/13 朝、鍵の無料分を使い切って中央の出馬表が取れなくなった） */
-  if (key && (r.c === 402 || r.c === 401)) { console.error('jina key', r.c); key = undefined; r = await jinaOnce(url, htmlMode); }
+  if (key && (r.c === 402 || r.c === 401)) { console.error('jina key', r.c); keyDeadUntil = Date.now() + 600_000; key = undefined; r = await jinaOnce(url, htmlMode); }
   while (r.c === 429) {
     const w = retryAfterMs(r.b);
     if (Date.now() - t0 + w > JINA_WAIT_TOTAL_MS) break;
@@ -102,7 +107,12 @@ async function jina(url: string, htmlMode: boolean, key?: string): Promise<{ b: 
 }
 
 /** proxy.php 本体。他のモジュール（race.php相当など）からも使えるよう、結果だけ返す版 */
-export async function proxyGet(env: Env, url: string, diag = false): Promise<Response> {
+/* 馬番まで入った馬柱ページか（枠順が決まる前のページや、中身の無いページを控えとして使わない） */
+export function isFullCard(body: Uint8Array): boolean {
+  return body.length > 5000 && (new TextDecoder().decode(body).match(/class="Waku"[^>]*>\s*\d/g) ?? []).length >= 3;
+}
+
+export async function proxyGet(env: Env, url: string, diag = false, refresh = false): Promise<Response> {
   const base = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
   const volatile = /\/race\/result\.html/.test(url);
   const cached = await cacheRead(env, url);
@@ -133,18 +143,23 @@ export async function proxyGet(env: Env, url: string, diag = false): Promise<Res
     return resp(d.body, d.code, { ...h0, 'X-Proxy-Cache': 'miss' });
   }
 
-  /* ★馬柱ページは3時間以内の控えがあれば中継に行かない（2026-12-13）★
-     中継は遅く（1件数十秒）、残高切れの日もある。馬柱は同じ日のうちはほぼ変わらない（馬体重・取消くらい）ので、
-     作り直しのたびに36レース分を中継で取り直して7分で打ち切られるより、控えを使う */
-  if (!volatile && cached && /shutuba_past\.html/.test(url) && cached.age < 3 * 3600 && cached.code >= 200 && cached.code < 400 && cached.body.length > 5000) {
+  /* ★馬柱ページは控えがあれば中継に行かない（2026-12-13、12/22 に30時間まで延長）★
+     直接取れない時だけここに来る。中継は遅く（1件数十秒）、残高切れの日もある。前日の昼から取っておいた控え（自動投稿の src/warm.js）を使う。
+     朝の5:00〜8:20 は refresh=1 で頼まれ、2時間より古い控えは中継で新しくしに行く（取消などを拾うため）。取れなければ下の③で控えを返す */
+  const isCard = /shutuba_past\.html/.test(url), isList = /\/top\/race_list_sub\.html\?.*kaisai_date=/.test(url);
+  const full = !!cached && ((isCard && isFullCard(cached.body)) || (isList && /race_id=\d{12}/.test(new TextDecoder().decode(cached.body))));   // 開催一覧も同じ扱い
+  if (full && cached && cached.age < (refresh ? TTL_CARD_REFRESH : TTL_CARD) && cached.code >= 200 && cached.code < 400) {
     const h: Record<string, string> = { ...h0, 'X-Proxy-Cache': 'stale-quick' };
     if (cached.ctype) h['Content-Type'] = cached.ctype;
     return resp(cached.body, 200, h);
   }
 
   // ② 中継（r.jina.ai）
-  let { b: jbody, c: jcode } = await jina(url, true, env.JINA_API_KEY);
-  if (!(jbody !== null && jcode === 200 && jbody.length > 1000)) {
+  /* ★オッズは1回だけ・6秒まで（2026-12-22）★ 12/13 に「断られたら待って取り直す」を入れてから、オッズ1件に50秒前後かかるようになり、
+     中央36レースの朝の回が7分の制限で必ず落ちていた。オッズが無くても印（◎○▲△）は変わらない（12/20 の中央36レースで実測。信頼度の数字は6レースで下がった）ので、待たない */
+  const isOdds = /\/api\/api_get_\w+_odds\.html|odds_get_form/.test(url);
+  let { b: jbody, c: jcode } = isOdds ? await jinaOnce(url, true, Date.now() < keyDeadUntil ? undefined : env.JINA_API_KEY, 6000) : await jina(url, true, env.JINA_API_KEY);
+  if (!isOdds && !(jbody !== null && jcode === 200 && jbody.length > 1000)) {
     const j2 = await jina(url, false, env.JINA_API_KEY);
     if (j2.b !== null && j2.c === 200 && j2.b.length > (jbody ?? '').length) { jbody = j2.b; jcode = j2.c; }
   }
@@ -174,7 +189,7 @@ export async function proxyGet(env: Env, url: string, diag = false): Promise<Res
   }
 
   // ③ 古くてもキャッシュ（結果ページは除く）
-  if (!volatile && cached && cached.age < TTL_STALE && cached.code >= 200 && cached.code < 400) {
+  if (!volatile && cached && cached.age < (full ? TTL_CARD : TTL_STALE) && cached.code >= 200 && cached.code < 400) {
     const h: Record<string, string> = { ...h0, 'X-Proxy-Cache': 'stale-fallback' };
     if (cached.ctype) h['Content-Type'] = cached.ctype;
     return resp(cached.body, 200, h);
@@ -190,7 +205,7 @@ export async function proxy(c: Ctx): Promise<Response> {
   if (u !== undefined && u !== '') { const d = b64urlDecode(u); if (d !== null) target = d; }
   else if (q(url, 'url') !== undefined) target = q(url, 'url')!;
   if (target === '' || !WL.test(target)) return resp('bad url', 400, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/html; charset=UTF-8' });
-  return proxyGet(env, target, q(url, 'diag') !== undefined);
+  return proxyGet(env, target, q(url, 'diag') !== undefined, q(url, 'refresh') === '1');
 }
 
 export async function proxySeed(c: Ctx): Promise<Response> {

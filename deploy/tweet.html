@@ -1182,10 +1182,16 @@ async function refreshLiveBias(tc, races){
   try{
     const ordered=(races||[]).slice().sort((a,b)=>a.no-b.no);
     let innerSum=0, frontSum=0, fN=0, miss=0;
+    /* ★まだ発走していないレースの結果は取りに行かない（2026-12-22）★
+       朝の自動の回で、場ごとに4レースぶん「まだ無い結果」を取りに行っていた。中央は土日に直接取れず、1件ごとに中継で待たされて
+       7分の制限時間を使い切る原因の1つだった。無い結果は取れても空なので、飛ばしても傾向の計算は変わらない。 */
+    const _today=(($("#date")&&$("#date").value||"").trim()||jstTodayStr())===jstTodayStr();
     for(const r of ordered){
+      const _pm=_today?postToMin(r.post):null;
+      if(_pm!=null ? jstNowMin()<_pm : (_today && jstNowMin()<9*60+30)) break;   // 発走時刻が分からない一覧（中継ごし）でも、9:30より前に終わったレースは無い
       let rows=[];
       try{ const html=await fetchDecoded(resultURL(r.race_id)); rows=parseResult(html)||[]; }catch(_){ rows=[]; }
-      if(!rows.length){ if(fN>0) break; miss++; if(miss>=4) break; continue; }  // 未確定。1件でも確定後に空が来たら以降は未施行とみなし打ち切り
+      if(!rows.length){ if(fN>0) break; miss++; if(miss>=(/[?&]auto=/.test(location.search||"")?1:4)) break; continue; }  // 未確定（自動の回は時間が限られるので1件で切り上げる）。1件でも確定後に空が来たら以降は未施行とみなし打ち切り
       if(rows.length<6) continue;  // 少頭は傾向が出にくいのでサンプルから除外（打ち切りはしない）
       const N=rows.length, top=rows.filter(x=>x.rank<=3);
       if(!top.length) continue;
