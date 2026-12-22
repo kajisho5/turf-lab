@@ -1,7 +1,7 @@
 # SW TURF LAB — 開発引き継ぎパッケージ
 
 地方競馬AI予想PWA。本番: https://seventh-well.com/odds/
-このパッケージは Claude Code で開発を継続するための一式。**まず `docs/SCORING_AUDIT.md` を全部読むこと**（全作業履歴・検証結果・触るな領域が書いてある）。
+このパッケージは Claude Code で開発を継続するための一式。作業の決まりは `AGENTS.md`、確定した事実は `docs/FACTS.md`。`docs/SCORING_AUDIT.md` は全作業ログで、経緯を知りたいときに検索する。
 
 ---
 
