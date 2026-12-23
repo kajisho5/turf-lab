@@ -178,7 +178,7 @@ export default {
         } catch (e) { console.error("hits", String(e && e.message || e)); }
         // 中央の取り置き（投稿はしない。src/warm.js）。結果＝17:00〜22:20、翌日の馬柱＝12:00〜21:50。時間がかかるので最後に回す
         try { const w = await runWarmResults(env, event.scheduledTime); if (w && w.tried) console.log("autopost warm-results", JSON.stringify(w)); } catch (e) { console.error("warm-results", String(e && e.message || e)); }
-        // 中央の2条件の記録（平日 10:00〜14:50。投稿も予想への反映もしない。src/watch.js）
+        // 中央の2条件の記録（平日 10:00〜21:50。投稿も予想への反映もしない。src/watch.js）
         try { const w = await runWatch(env, event.scheduledTime); if (w) console.log("autopost watch", JSON.stringify(w)); } catch (e) { console.error("watch", String(e && e.message || e)); }
         try { const w = await runWarmNext(env, event.scheduledTime); if (w && !w.none) console.log("autopost warm-next", JSON.stringify(w)); } catch (e) { console.error("warm-next", String(e && e.message || e)); }
       })());

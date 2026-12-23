@@ -41,7 +41,7 @@ eq("同じレースを二重に数えない", new Set(JSON.parse(env.DB.rows["wm
 // レースの無い一覧が返る日
 const W = (h, m) => Date.UTC(2026, 10, 17, h - 9, m);   // 火曜
 env = { DB: mkDB() }; calls = [];
-globalThis.fetch = async u => { calls.push(1); return { ok: true, headers: { get: () => "miss" }, text: async () => "<div>" + " ".repeat(400) + "</div>" }; };
+globalThis.fetch = async u => { calls.push(1); return { ok: true, headers: { get: () => "miss" }, text: async () => "<!-- block=race_list_sub (cp) --><div>" + " ".repeat(400) + "</div>" }; };
 for (const mm of [0, 10, 20, 30, 40]) r = await runWarm(env, W(5, mm), { sleep: nosleep });
 eq("平日は3回見て無ければやめる", [calls.length, r.none], [3, true]);
 env = { DB: mkDB() }; calls = [];
@@ -67,7 +67,10 @@ urls = []; globalThis.fetch = async u => { const t = dec(u); urls.push(String(u)
 r = await runWarm(env, Date.UTC(2026, 11, 26, 5 - 9, 0), { sleep: nosleep });
 eq("朝: 前日の一覧で続ける・控えは数えない・新しくするよう頼む", [r.races, r.got, urls.slice(1).every(u => /refresh=1/.test(u))], [12, 0, true]);
 // 平日で開催が無い日は3回でやめる
-env = { DB: mkDB() }; calls = []; globalThis.fetch = async () => { calls.push(1); return { ok: true, headers: hd("miss"), text: async () => " ".repeat(400) }; };
+env = { DB: mkDB() }; calls = []; globalThis.fetch = async () => { calls.push(1); return { ok: false, headers: hd(null), text: async () => "" }; };
+for (const mm of [0, 10, 20, 30]) r = await runWarmNext(env, Date.UTC(2026, 11, 22, 12 - 9, mm), { sleep: nosleep });
+eq("取れないだけなら、平日でも『開催なし』と決めない", [calls.length, r.none], [4, false]);
+calls = []; globalThis.fetch = async () => { calls.push(1); return { ok: true, headers: hd("miss"), text: async () => "<!-- block=race_list_sub (cp) -->" + " ".repeat(400) }; };
 for (const mm of [0, 10, 20, 30]) r = await runWarmNext(env, Date.UTC(2026, 11, 22, 12 - 9, mm), { sleep: nosleep });
 eq("翌日が平日なら3回見て無ければやめる", [calls.length, r.none], [3, true]);
 // 結果集め: 印を付けたレースのうち、まだ保存の無いものだけ

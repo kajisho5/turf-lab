@@ -1,16 +1,17 @@
 /* 中央の2条件の記録（2026-12-22・決まりは backtest/PREREG_watch2_20261222.md）
    投稿しない・予想にも使わない。終わったレースの結果と馬柱を見て、条件に合った馬と単勝の払戻を残すだけ。
-   中央のページは平日なら直接取れるので、平日の 10:00〜14:50 に、終わった開催日を少しずつ見る。
+   中央のページは時間帯によって数時間まるごと取れないことがある（2026-12-23 は 10:00〜14:11）。
+   平日の 10:00〜21:50 に、終わった開催日を少しずつ見る。1件でも取れなければ、その回はそこでやめて次の回に任せる。
    記録は xpost_log の w2:<日付>（rids＝その日の全レース、done＝見終わったレース、hits＝条件に合った馬）。 */
 import { HITS_DDL, parseResult } from "./hits.js";
-import { listRids, isCard, isPaidResult, via, cardURL } from "./warm.js";
+import { listRids, isEmptyList, isCard, isPaidResult, via, cardURL } from "./warm.js";
 export const WATCH_FROM = "20261116";   // これより前は PC の JV-Link データで測る
 const BACK_DAYS = 45, MAX = 12, BUDGET_MS = 120e3;
 const JRA = ["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"];
 const jstAt = ms => new Date(Number(ms) + 9 * 3600e3);
 const ymd = d => d.toISOString().slice(0, 10).replace(/-/g, "");
 const txt = s => String(s || "").replace(/<[^>]*>/g, "").replace(/&nbsp;|&#160;/g, " ").trim();
-export function watchSlot(ms) { const j = jstAt(ms), w = j.getUTCDay(), h = j.getUTCHours(); return j.getUTCMinutes() % 10 === 0 && w >= 1 && w <= 5 && h >= 10 && h < 15; }
+export function watchSlot(ms) { const j = jstAt(ms), w = j.getUTCDay(), h = j.getUTCHours(); return j.getUTCMinutes() % 10 === 0 && w >= 1 && w <= 5 && h >= 10 && h < 22; }
 /** 芝/ダ/障・距離・馬場。読めなければ null */
 export function raceCond(html) {
   const s = txt((String(html).match(/<div class="RaceData01">([\s\S]*?)<\/div>/) || [])[1]);
@@ -61,35 +62,40 @@ export async function runWatch(env, ms, { sleep, max = MAX } = {}) {
   await env.DB.prepare(HITS_DDL).run();
   const rows = ((await env.DB.prepare("SELECT k, body FROM xpost_log WHERE k LIKE 'w2:%'").all()) || {}).results || [];
   const seen = {}; rows.forEach(r => { try { seen[r.k.slice(3)] = JSON.parse(r.body); } catch {} });
-  let date = null, st = null;
+  const days = [];
   for (let i = BACK_DAYS; i >= 1; i--) {
-    const d = ymd(new Date(jstAt(ms).getTime() - i * 86400e3)), s = seen[d];
-    if (d < WATCH_FROM || (s && (s.none || (s.rids.length && s.done.length >= s.rids.length)))) continue;
-    if (!date || (seen[date].tries || 0) > ((s && s.tries) || 0)) { date = d; st = s || { rids: [], done: [], hits: [], tries: 0 }; seen[d] = st; }   // 詰まった日があっても、試した回数の少ない日から進む
+    const D = new Date(jstAt(ms).getTime() - i * 86400e3), d = ymd(D), s = seen[d] || { rids: [], done: [], hits: [] };
+    if (d < WATCH_FROM || s.none || (s.rids.length && s.done.length >= s.rids.length)) continue;
+    days.push({ d, st: s, w: [0, 6].includes(D.getUTCDay()) ? 0 : 1 });
   }
-  if (!date) return null;
-  st.tries = (st.tries || 0) + 1; st.err = null;
-  const save = () => env.DB.prepare("INSERT OR REPLACE INTO xpost_log(k,date,mode,tweet_id,body,ts) VALUES(?,?,?,?,?,?)").bind(`w2:${date}`, date, "jra", null, JSON.stringify(st), Date.now()).run();
-  if (!st.rids.length) {
-    const r = await via(`https://race.netkeiba.com/top/race_list_sub.html?kaisai_date=${date}`);
-    st.rids = listRids(r.text);
-    if (!st.rids.length && r.ok && st.tries >= 2 && ![0, 6].includes(new Date(Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6))).getUTCDay())) st.none = 1;   // 平日で2回とも無ければ開催なし
-    if (!st.rids.length) { await save(); return { date, list: false, none: !!st.none }; }
+  days.sort((a, b) => a.w - b.w || (a.d < b.d ? -1 : 1));   // 土日が先。平日は祝日の開催があるかを後で見る
+  const save = (d, st) => env.DB.prepare("INSERT OR REPLACE INTO xpost_log(k,date,mode,tweet_id,body,ts) VALUES(?,?,?,?,?,?)").bind(`w2:${d}`, d, "jra", null, JSON.stringify(st), Date.now()).run();
+  const out = { left: days.length, got: 0, dates: [], err: null };
+  let n = 0;
+  for (const { d, st } of days) {
+    if (n >= max || Date.now() - t0 > BUDGET_MS) break;
+    st.err = null; let blocked = false; out.dates.push(d);
+    if (!st.rids.length) {
+      const r = await via(`https://race.netkeiba.com/top/race_list_sub.html?kaisai_date=${d}`);
+      st.rids = listRids(r.text);
+      if (isEmptyList(r)) st.none = 1; else if (!st.rids.length) { st.err = "一覧が取れない"; blocked = true; }
+    }
+    for (const rid of st.rids.filter(x => !st.done.includes(x))) {
+      if (blocked || n >= max || Date.now() - t0 > BUDGET_MS) break;
+      n++; await wait(1000);
+      const r = await via(`https://race.netkeiba.com/race/result.html?race_id=${rid}`);
+      if (!isPaidResult(r)) { st.err = `結果なし ${rid}`; if (!r.ok) blocked = true; continue; }
+      try {
+        const c = raceCond(r.text); let card = "";
+        if (!c || (c.going === "良" && c.surf !== "障")) {
+          const q = await via(cardURL(rid)); if (!isCard(q)) { st.err = `馬柱なし ${rid}`; if (!q.ok) blocked = true; continue; } card = q.text;
+        }
+        st.hits.push(...matchRace(rid, r.text, card)); st.done.push(rid); out.got++;
+      } catch (e) { st.err = String(e && e.message || e); }
+    }
+    await save(d, st);
+    if (st.err) out.err = st.err;
+    if (blocked) break;
   }
-  let got = 0;
-  for (const rid of st.rids.filter(x => !st.done.includes(x)).slice(0, max)) {
-    if (Date.now() - t0 > BUDGET_MS) break;
-    await wait(1000);
-    const r = await via(`https://race.netkeiba.com/race/result.html?race_id=${rid}`);
-    if (!isPaidResult(r)) { st.err = `結果なし ${rid}`; continue; }
-    try {
-      const c = raceCond(r.text); let card = "";
-      if (!c || (c.going === "良" && c.surf !== "障")) {
-        const q = await via(cardURL(rid)); if (!isCard(q)) { st.err = `馬柱なし ${rid}`; continue; } card = q.text;
-      }
-      st.hits.push(...matchRace(rid, r.text, card)); st.done.push(rid); got++;
-    } catch (e) { st.err = String(e && e.message || e); }
-  }
-  await save();
-  return { date, races: st.rids.length, done: st.done.length, got, hits: st.hits.length, err: st.err };
+  return out.dates.length ? out : null;
 }

@@ -20,6 +20,8 @@ async function prevRids(env, date) {
 export function warmSlot(ms) { const { h, m } = jstParts(ms); return m % 10 === 0 && (h >= 5 && (h < 8 || (h === 8 && m <= 20))); }
 /** 一覧のページからレースの番号を拾う（重複なし・並びはそのまま） */
 export function listRids(html) { return [...new Set((String(html || "").match(/race_id=(\d{12})/g) || []).map(s => s.slice(8)))]; }
+/** 開催が無い日の一覧を、ほんとうに読めたか。取れなかった時や中継の空のページは「開催なし」と決めない（2026-12-23） */
+export const isEmptyList = r => !!r.ok && !/^(relay|stale)/.test(r.how || "") && /block=race_list_sub/.test(r.text) && !listRids(r.text).length;
 /** 今回取りに行くもの。まだのものから max 件。見はじめる場所は回ごとにずらす（同じレースで詰まり続けないように） */
 export function pickWarm(rids, done, slot, max = WARM_MAX) {
   const d = new Set(done || []), left = (rids || []).filter(r => !d.has(r));
@@ -48,7 +50,7 @@ export async function runWarm(env, ms, { sleep } = {}) {
   if (!st.rids.length) {
     const r = await via(`https://race.netkeiba.com/top/race_list_sub.html?kaisai_date=${date}`);
     const rids = listRids(r.text);
-    st.tries = (st.tries || 0) + 1;
+    if (isEmptyList(r)) st.tries = (st.tries || 0) + 1;
     if (rids.length) st.rids = rids;
     else if ((st.rids = await prevRids(env, date)).length) { /* 当日の一覧が取れなければ、前日に取った一覧を使う */ }
     // 土日は最後まで取りに行く（取れないのか開催が無いのかは中身では決めない。中継が空のページを返すことがある）。
@@ -88,7 +90,7 @@ export async function runWarmNext(env, ms, { sleep, max = 12 } = {}) {
   const save = () => env.DB.prepare("INSERT OR REPLACE INTO xpost_log(k,date,mode,tweet_id,body,ts) VALUES(?,?,?,?,?,?)").bind(k, date, "jra", null, JSON.stringify(st), Date.now()).run();
   if (!st.rids.length) {
     const r = await via(`https://race.netkeiba.com/top/race_list_sub.html?kaisai_date=${date}`);
-    st.rids = listRids(r.text); st.tries++;
+    st.rids = listRids(r.text); if (isEmptyList(r)) st.tries++;
     if (!st.rids.length && !likely && st.tries >= 3) st.none = 1;
     await save();
     if (!st.rids.length) return { date, list: false, none: !!st.none };

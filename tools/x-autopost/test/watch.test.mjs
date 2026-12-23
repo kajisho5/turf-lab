@@ -10,7 +10,7 @@ const past = (v, n, p) => `<td class="Past"><div class="Data01"><span>2026.11.01
 const horse = (n, sire, ps) => `<tr class="HorseList" id="tr_${n}"><td class="Waku1">1</td><td class="Waku">${n}</td><div class="Horse01 fc">${sire}</div><div class="Horse02"><a> オッター${n}</a></div>${ps}</tr>`;
 const card = horse(1, "シニスターミニスター", past("東京", 3, 5)) + horse(2, "キズナ", past("大井", 1, 1) + past("阪神", "取", 9) + past("中山", 5, 6)) + horse(3, "キズナ", past("東京", 3, 4)) + horse(4, "キズナ", past("東京", 3, 5)) + '<tr class="HorseList"><td nowrap="" class="Waku1">1</td><td nowrap="" class="Waku">1</td></tr>' + "x".repeat(21000);
 const J = (d, h, m) => Date.UTC(2026, 11, d, h - 9, m);
-eq("平日 10:00〜14:50 だけ", [watchSlot(J(22, 10, 0)), watchSlot(J(22, 14, 50)), watchSlot(J(22, 15, 0)), watchSlot(J(26, 10, 0))], [true, true, false, false]);
+eq("平日 10:00〜21:50 だけ", [watchSlot(J(22, 10, 0)), watchSlot(J(22, 21, 50)), watchSlot(J(22, 22, 0)), watchSlot(J(26, 10, 0))], [true, true, false, false]);
 eq("条件を読む", [raceCond(cond("ダ1800m", "良")), raceCond(cond("芝1600m", "稍重")), raceCond("")], [{ surf: "ダ", dist: 1800, going: "良" }, { surf: "芝", dist: 1600, going: "稍重" }, null]);
 eq("2種類の書き方の行を読み、取消は除く・中止は残す", runners(result("ダ1800m", "良")).map(x => x.num + x.rank), ["21", "12", "3中止"]);
 eq("前走は中央だけ・取消は飛ばす", cardHorses(card)["2"].prevPop, 6);
@@ -20,13 +20,16 @@ let e = ""; try { matchRace("r", cond("ダ1800m", "良") + pay(2, 100), card); }
 // 進み方
 const rows = {}, DB = { prepare: sql => ({ run: async () => ({}), all: async () => ({ results: Object.entries(rows).map(([k, body]) => ({ k, body })) }), bind: (...a) => ({ run: async () => { rows[a[0]] = a[4]; return {}; } }) }) };
 const dec = u => { const q = new URL(u).searchParams.get("u"); return Buffer.from(q, "base64url").toString(); };
-let calls = [];
-globalThis.fetch = async u => { const t = dec(u); calls.push(t); const y = b => ({ ok: true, headers: { get: () => "miss" }, text: async () => b });
-  if (/race_list/.test(t)) return y(/20261121/.test(t) ? "race_id=202699010101 race_id=202699010102" : " ".repeat(300)); return y(/result/.test(t) ? result("ダ1800m", "良") : card); };
+let calls = [], down = true;
+globalThis.fetch = async u => { const t = dec(u); calls.push(t); if (down) return { ok: false, headers: { get: () => null }, text: async () => "" }; const y = b => ({ ok: true, headers: { get: () => "miss" }, text: async () => b });
+  if (/race_list/.test(t)) return y(/20261121/.test(t) ? "race_id=202699010101 race_id=202699010102" : "<!-- block=race_list_sub (cp) -->" + " ".repeat(300)); return y(/result/.test(t) ? result("ダ1800m", "良") : card); };
 const nosleep = async () => {}; let r;
-for (let i = 0; i < 16; i++) r = await runWatch({ DB }, J(1, 10, 0), { sleep: nosleep });
+r = await runWatch({ DB }, J(1, 10, 0), { sleep: nosleep });
+eq("取れない時間は1件でやめ、開催なしにも済みにもしない", [calls.length, r.err, Object.values(rows).some(b => JSON.parse(b).none)], [1, "一覧が取れない", false]);
+down = false;
+for (let i = 0; i < 3; i++) r = await runWatch({ DB }, J(1, 10, 0), { sleep: nosleep });
 const st = JSON.parse(rows["w2:20261121"]);
 eq("11/21 の2レースを記録（1回だけ）", [st.done.length, st.hits.length], [2, 6]);
-eq("平日で開催が無い日は2回でやめる", JSON.parse(rows["w2:20261116"]).none, 1);
+eq("開催の無い日は、読めたら1回で終わり", JSON.parse(rows["w2:20261116"]).none, 1);
 eq("予想の保存や投稿の表には触らない", Object.keys(rows).every(k => k.startsWith("w2:")), true);
 console.log("OK", ok, "NG", ng); process.exit(ng ? 1 : 0);
