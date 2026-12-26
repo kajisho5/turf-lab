@@ -353,17 +353,18 @@ function attachRates(horses, names, track, dist){
    索引は build_jockey_index.py が作る（学習時と同じ50走以上の閾値で絞ってある）。
    ★名前の切り方★ 地方は3文字省略(川田将雅→川田将)、中央はJV-Dataが4文字。
    netkeibaは頭文字付き(C.ルメール)なので、正規化して完全一致→4文字→3文字で探す。 */
-let jkIndex = null, trIndex = null, sireIndex = null;
+let jkIndex = null, trIndex = null, sireIndex = null, codeIndex = null;
 async function loadPersonIndexes(isJra){
   if(jkIndex) return;
   const g = async (f) => { try{ const r = await fetch(f, {cache:'no-cache'});
     return r.ok ? await r.json() : {}; }catch(e){ return {}; } };
-  const [a, b, c] = await Promise.all([
+  const [a, b, c, d] = await Promise.all([
     g(isJra ? '/data/jra_jockeys.json' : '/data/jockeys.json'),
     g(isJra ? '/data/jra_trainers.json' : '/data/trainers.json'),
     isJra ? Promise.resolve({}) : g('/data/sires.json'),   // 父は地方のみ（中央データに無い）
+    isJra ? g('/data/jra_codes.json') : Promise.resolve({}),   // 番号→索引の名前（中央だけ。tweet.html の _byCode と同じ）
   ]);
-  jkIndex = a; trIndex = b; sireIndex = c;
+  jkIndex = a; trIndex = b; sireIndex = c; codeIndex = d;
 }
 /* ★tweet.html の _jkNorm と同一ロジックにすること★
    マークを列挙して消す方式だと漏れる（▽笹川翼が引けていなかった）。
@@ -372,8 +373,11 @@ function _pnNorm(s){
   return String(s || '').replace(/^[A-Za-z]{1,2}\s*[.．]\s*/, '')
                         .replace(/[^一-龥々ぁ-んァ-ヺーA-Za-z.]/g, '');
 }
-function _pnLook(idx, raw){
+function _pnLook(idx, raw, kind, id){
   if(!idx || !raw) return null;
+  // 中央は番号で引く（出馬表の名前は短く、索引に当たらない）。番号が載っている人は、索引に無ければ欠損で確定
+  const known = kind && id && codeIndex && codeIndex[kind] && codeIndex[kind][id];
+  if(known){ const k = idx[known]; return (k && k[0] != null) ? k[0] / 100 : null; }
   const n = _pnNorm(String(raw).split(/[・･]/).pop());   // 「美浦・田中」→「田中」
   if(!n) return null;
   let e = idx[n];
@@ -383,8 +387,8 @@ function _pnLook(idx, raw){
 }
 function attachPersonRates(horses){
   horses.forEach(h => {
-    h.jkr = _pnLook(jkIndex, h.jockeyName);
-    h.trr = _pnLook(trIndex, h.trainerName);
+    h.jkr = _pnLook(jkIndex, h.jockeyName, 'j', h.jockeyId);
+    h.trr = _pnLook(trIndex, h.trainerName, 't', h.trainerId);
     h.sir = _pnLook(sireIndex, h.sireName);
   });
 }

@@ -58,6 +58,7 @@ MAP = [
     # 調教師・父の事前複勝率（同上。LTRのtrr/sir列に使う）
     ("deploy/data/trainers.json",      "/seventh-well.com/odds/data/trainers.json"),
     ("deploy/data/jra_trainers.json",  "/seventh-well.com/odds/data/jra_trainers.json"),
+    ("deploy/data/jra_codes.json",     "/seventh-well.com/odds/data/jra_codes.json"),   # 中央の騎手・調教師の番号→索引の名前（build_jra_codes.py）
     ("deploy/data/sires.json",         "/seventh-well.com/odds/data/sires.json"),
     ("deploy/tweet2.html",            "/seventh-well.com/odds/tweet2.html"),  # 🧪LTRデモ（サンドボックス）
     ("deploy/kochi.html",             "/seventh-well.com/odds/kochi.html"),
@@ -121,6 +122,7 @@ PUBLIC_MAP = [
     ("deploy/data/jra_jockeys.json", "/kajikeiba.com/data/jra_jockeys.json"),
     ("deploy/data/trainers.json",  "/kajikeiba.com/data/trainers.json"),
     ("deploy/data/jra_trainers.json", "/kajikeiba.com/data/jra_trainers.json"),
+    ("deploy/data/jra_codes.json", "/kajikeiba.com/data/jra_codes.json"),
     ("deploy/data/sires.json",     "/kajikeiba.com/data/sires.json"),
     # ★人格の確定印（bt_persona_marks.js 生成・直近35日）★
     #   race_app.js がこれを読み、あるレースでは必ず確定印で表示する。

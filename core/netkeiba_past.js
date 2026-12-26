@@ -128,6 +128,9 @@
       name: nameEl ? clean(nameEl) : '',
       jockeyName: jkEl ? clean(jkEl) : null,
       trainerName: trEl ? clean(trEl) : null,
+      // 番号（中央は名前が短く書かれていて索引に当たらないので、番号で引く）
+      jockeyId: jkEl ? ((/\/jockey\/(?:result\/recent\/)?([0-9a-z]{4,7})/i.exec(jkEl.getAttribute('href')) || [])[1] || null) : null,
+      trainerId: trEl ? ((/\/trainer\/(?:result\/recent\/)?([0-9a-z]{4,7})/i.exec(trEl.getAttribute('href')) || [])[1] || null) : null,
       sireName: sireEl ? clean(sireEl) : null,
       n: Number.isFinite(uma) ? String(uma) : '',
       wk: Number.isFinite(waku) ? waku : null,

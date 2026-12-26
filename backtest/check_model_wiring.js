@@ -98,7 +98,7 @@ try {
 /* 索引ファイルが両方のデプロイ設定に載っているか */
 const deploy = read('backtest/deploy.py');
 const NEEDED_INDEX = ['jockeys.json', 'jra_jockeys.json', 'trainers.json',
-                      'jra_trainers.json', 'sires.json', 'horses.json', 'jra_horses.json'];
+                      'jra_trainers.json', 'jra_codes.json', 'sires.json', 'horses.json', 'jra_horses.json'];
 for (const f of NEEDED_INDEX) {
   if (!deploy.includes(`/seventh-well.com/odds/data/${f}`))
     fail(`索引 ${f} が deploy.py の MAP（tweet.html側）に無い`);
