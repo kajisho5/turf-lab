@@ -1,7 +1,7 @@
-# 引き継ぎ: Benter型移行（中央）— 2026-12-27 段階3で停止
+# 引き継ぎ: Benter型移行（中央）— 2026-12-27 段階4で停止
 
 最初に `AGENTS.md` → `docs/BENTER_PLAN.md`（利用者が確定した計画。変えない）→ `backtest/PREREG_benter_s2b_20261227.md` を読む。
-作業は `benter` ブランチだけで行う。main へのマージ・デプロイ・定期実行の変更はしない。
+作業は `benter` から分けたブランチ（今は `benter-s2b`）で行う。main へのマージ・デプロイ・定期実行の変更はしない。
 
 ## 今の状態
 
@@ -11,11 +11,14 @@
 | 1 判定器 | 完了（11件の試験に合格） |
 | 2 基礎モデル（最初の31列） | 未達。現行と差なし |
 | 2 のやり直し（材料を1種類ずつ足す） | **合格。G1・G2・G3 を採用、G4（調教）は差なし** |
-| 3 オッズとの合成 | **未達。計画どおり止めた。次の進め方は利用者の判断待ち** |
-| 4〜6 | 未着手（決まりと計算だけ用意: `PREREG_benter_s456_20261227.md`・`benter_s456.py`） |
+| 3 オッズとの合成（1回目） | 未達（−0.0009［−0.0019〜＋0.0002］） |
+| 2 の材料・その2（血統・騎手・レート・展開・適性・過去走・馬主など） | **合格。25種類207項目から17種類124列を選んだ。損失 2.0513、◎の単80.4・複84.3・3着内60.7** |
+| 3 オッズとの合成（2回目） | **合格（−0.0074［−0.0099〜−0.0048］）** |
+| 4 較正 | **未達。大本命と人気薄を高く見すぎ、その間を低く見ている（10等分で入ったのは2つ、線は8つ）。次の進め方は利用者の判断待ち** |
+| 5〜6 | 未着手（決まりと計算は用意済み: `PREREG_benter_s456_20261227.md`・`benter_s456.py`） |
 | 7 最終試験（2023年以降） | 未着手。**開ける前に利用者の承認が要る** |
 
-結果（2019〜2022年・13,294R。勝ち馬の対数損失、小さいほど良い。差は1つ前との差と95%区間）
+1回目までの結果（2019〜2022年・13,294R。勝ち馬の対数損失、小さいほど良い。差は1つ前との差と95%区間）
 
 | | 損失 | 差 | 単 | 複 | ◎3着内 |
 |---|---|---|---|---|---|
@@ -28,7 +31,7 @@
 | 10分前オッズ | 1.9810 | — | 79.4 | 83.3 | 63.1 |
 
 - 段階2: 現行との差 −0.0524［−0.0579〜−0.0471］、並べ替えの対照で改善が消える＝合格（`backtest/store/discovery/benter_s2b.json`）。
-- 段階3: 合成 − オッズだけ −0.0009［−0.0019〜＋0.0002］＝0をまたぐ＝未達（`benter_s3.json`）。くわしくは `docs/SCORING_AUDIT.md` の末尾。
+- 段階3（1回目）: 合成 − オッズだけ −0.0009［−0.0019〜＋0.0002］＝0をまたぐ＝未達（`benter_s3.json`）。くわしくは `docs/SCORING_AUDIT.md` の末尾。
 
 ## 続きのやり方
 
@@ -38,7 +41,12 @@
    → `backtest/nardata/` に `benter_x.npz` `benter_feats.npz` `benter_real.npz` `benter_f_*.npz` などが並ぶ。
 4. `python backtest/benter_s2.py chain`
    学習済みの候補は飛ばして採点だけやり直す。上の表と同じ数字になり、`backtest/store/discovery/benter_s2b.json` に残る。1候補あたり7〜10分（2コア）。
-5. 段階3は `python backtest/benter_s3.py table` → `fit`。未達で止めてあるので、利用者が次を決めるまで先へ進まない。
+5. 段階3の1回目は `python backtest/benter_s3.py table オッズ時系列.txt` → `fit S+G1+G2+G3`。
+6. 材料・その2（今の最新）: 元データ `target_all.txt.zst` と `um_opt1.txt.zst` も戻し、
+   `python backtest/benter_feats2.py target_all.txt um_opt1.txt s.jsonl.cand.tbl s.jsonl.chokyo.tbl`（6分・メモリ約8GB。2022年までしか読まない）
+   → `python backtest/benter_chain2.py select`（約2時間半）→ `confirm` → `python backtest/benter_s3.py fit 朝用 2` → `python backtest/benter_s456.py 朝用`。
+   終わった組み合わせは `nardata/grid/` に残り、次からは飛ばす。
+7. 材料の入・切、1つ抜き、総当たりは `python backtest/benter_grid.py`。図面は `docs/BENTER_MODEL_DESIGN.md`。
 
 ## 決まったことと理由
 
