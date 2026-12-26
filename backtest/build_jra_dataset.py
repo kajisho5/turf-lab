@@ -32,6 +32,8 @@ import json
 import os
 import sys
 
+import jra_zst  # 同じフォルダ。元データが .zst だけの時も読む
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DUMP = [os.path.join(ROOT, "backtest", "jvdata", "target_all.txt"),
         os.path.join(ROOT, "backtest", "jvdata", "setup_2026.txt")]
@@ -146,10 +148,10 @@ def main():
     ra, hr = {}, {}
     se = collections.defaultdict(list)
     for path in DUMP:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             print(f"  無い: {path}")
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 t = line[:2]
                 if t == b"SE":
@@ -166,10 +168,10 @@ def main():
     #   環境変数が無ければ何もしない＝今までの出力と1バイトも変わらない。
     n_rep = n_add = 0
     for path in [x for x in os.environ.get("JRA_EXTRA_DUMPS", "").split(os.pathsep) if x]:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             print(f"  無い: {path}")
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 t = line[:2]
                 if t == b"SE":

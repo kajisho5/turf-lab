@@ -203,6 +203,20 @@ payback.csv のキー = **(場名, YYYYMMDD, R番号ゼロ埋め無し)**。rid 
 
 ---
 
+## 5.5 圧縮（2026-12-26〜・`backtest/jra_pack.py`）
+
+元に戻すと1バイトも違わない。要るもの: `pip install zstandard`（Python 3.14 以降は不要）。
+
+| 種類 | 対象 | 使い方 |
+|---|---|---|
+| `.zst` | JRA-VAN の元データ（`target_all.txt` など） | `python backtest/jra_pack.py zst ファイル`。元の `.txt` が無くても、`build_jra_*.py`・`build_jusho_data.py`・`gen_calendar_page.py` は `.zst` を読む |
+| `.tbl` | `bt_jra.jsonl` と `.cand` / `.chokyo` | `python backtest/jra_pack.py tbl ファイル`。`jra_matrix.load([本体.tbl, cand.tbl, chokyo.tbl, 時系列])` で直接読める |
+
+- 確かめる: `check`、元に戻す: `back`。元のファイルを自動で消すことはない。
+- `.txt` と `.zst` の両方がある時は `.txt` を読む。`.txt` を更新したら `.zst` も作り直す。
+- 変えたら `python backtest/test_jra_pack.py`（プルリクエストでも自動で走る）。
+- `.zst` / `.tbl` も中身は JRA-VAN のデータなので、公開リポジトリに入れない（`.gitignore` 済み）。
+
 ## 6. 大容量データ（リポジトリに入れない・再生成する）
 
 | ファイル | サイズ | 内容 |

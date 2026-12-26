@@ -59,3 +59,7 @@ __pycache__/
 # 鍵のファイル（PC だけに置く）
 r2_key.txt
 pc_push_key.txt
+
+# 圧縮した中央データ（backtest/jra_pack.py）。JRA-VAN の元データなので公開しない
+*.tbl
+*.zst
