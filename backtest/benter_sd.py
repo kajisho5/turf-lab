@@ -75,7 +75,7 @@ def truth():
         D = np.load(p)
         return J.Truth(*[D[k] for k in ("rid", "num", "day", "rk", "tan", "fuku", "q")]), D["base"], True
     D = np.load(os.path.join(WORK, "benter_s0_jra.npz"))
-    with open(os.path.join(WORK, "benter_s0_jra_here.json"), encoding="utf-8") as f:
+    with open(os.path.join(HERE, "store", "discovery", "benter_s0_jra.json"), encoding="utf-8") as f:
         T = json.load(f)["T"]
     L = np.load(os.path.join(WORK, "benter_link.npz"))
     st = np.flatnonzero(np.r_[True, L["rid"][1:] != L["rid"][:-1]])
