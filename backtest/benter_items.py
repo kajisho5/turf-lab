@@ -70,12 +70,18 @@ CANT = [("天気から見た適性・道悪の実績", "当日の馬場が要る
         ("荒れやすさ", "レースの中で全馬が同じ値になり、馬どうしの差を作らない。買う・見送るの判断で使う候補")]
 
 
+# 一覧（KIND）には数えない、参考に測るだけの種類。表は benter_feats3.py が作る
+_run = {"1": "直近1走", "3": "直近3走", "5": "直近5走", "10": "直近10走", "z": "全走"}
+EXTRA = {f"N{r}": (f"時計指数の数え方（{t}）", MORNING, "f3", [(f"n_{c}{r}", f"{_cond[c]}の時計指数（{t}の平均）") for c in "adjs"]) for r, t in _run.items()}
+EVERY = {**KIND, **EXTRA}
+
+
 def cols(kinds, plus=(), minus=()):
     """種類の記号 → [(表, 列)]。いつも KIND の順に並べる。plus・minus は項目1つずつの入・切"""
-    out = [(src, c) for k, (_, _, src, items) in KIND.items() for c, _ in items if (k in kinds or c in plus) and c not in minus]
+    out = [(src, c) for k, (_, _, src, items) in EVERY.items() for c, _ in items if (k in kinds or c in plus) and c not in minus]
     return out
 
 
-ALL = {c: k for k, v in KIND.items() for c, _ in v[3]}
-assert len(ALL) == sum(len(v[3]) for v in KIND.values())
+ALL = {c: k for k, v in EVERY.items() for c, _ in v[3]}
+assert len(ALL) == sum(len(v[3]) for v in EVERY.values())
 assert all([c for c, _ in KIND[g][3]] == B2.COLS[g] for g in B2.COLS), "benter_feats2.py と項目が合わない"

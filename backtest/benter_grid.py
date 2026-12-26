@@ -48,7 +48,7 @@ def parse(name):
     head, *opts = name.split("@")
     kinds, plus, minus = set(), set(), set()
     for sg, w in re.findall(r"([+-]?)([A-Za-z_0-9]+)", head):
-        ks = BI.S if w == "S" else [w] if w in BI.KIND else None
+        ks = BI.S if w == "S" else [w] if w in BI.EVERY else None
         if ks is None and w not in BI.ALL:
             sys.exit(f"知らない種類・項目: {w}")
         if ks and sg == "-":
@@ -67,7 +67,7 @@ def parse(name):
 def key(name):
     """同じ中身の印を、1通りの書き方にそろえる"""
     kinds, plus, minus, o = parse(name)
-    a = (["S"] if set(BI.S) <= kinds else [k for k in BI.S if k in kinds]) + [k for k in BI.KIND if k in kinds and k not in BI.S]
+    a = (["S"] if set(BI.S) <= kinds else [k for k in BI.S if k in kinds]) + [k for k in BI.EVERY if k in kinds and k not in BI.S]
     plus, minus = {c for c in plus if BI.ALL[c] not in kinds}, {c for c in minus if BI.ALL[c] in kinds}
     s = "+".join(a + [c for c in BI.ALL if c in plus]) + "".join("-" + c for c in BI.ALL if c in minus)
     return s + "".join(f"@{k}={o[k]:g}" if k != "lo" else f"@{k}={o[k]}" for k in DEF if o[k] != DEF[k])
@@ -83,6 +83,8 @@ def load():
     T.update(n=n, rk=D["rk"], rid=D["rid"], num=D["num"], X=D["X"], F31=F31, ry=np.repeat(D["day"] // 10000, n))
     T["st"], T["r"] = J.seg(np.repeat(np.arange(len(n)), n))
     T["f"], T["g"] = (np.load(os.path.join(WORK, p)) for p in ("benter_feats.npz", "benter_feats2.npz"))
+    p = os.path.join(WORK, "benter_feats3.npz")                       # 参考に測る列（無くてもよい）
+    T["f3"] = np.load(p) if os.path.exists(p) else {}
     T["memo"] = {}
 
 
@@ -248,7 +250,7 @@ def main():
     if cmd == "list":
         for k, (nm, when, _, items) in BI.KIND.items():
             print(k, nm, f"［{when}］", " ".join(c for c, _ in items))
-        print("種類", len(BI.KIND), "項目", len(BI.ALL))
+        print("種類", len(BI.KIND), "項目", sum(len(v[3]) for v in BI.KIND.values()))
     elif cmd in ("plan", "run"):
         a = ARGS[1:]
         over = a[a.index("--") + 1:] if "--" in a else []
