@@ -2,6 +2,7 @@
 """Benter型移行 段階2: オッズを使わない基礎モデル f（中央）。決まりは PREREG_benter_s2_20261227.md。
 使い方: python backtest/benter_s2.py train S|P|S0   # 年ごとに学習して 2016〜2022年を予測（S0＝ラベルを並べ替えた対照）
         python backtest/benter_s2.py score           # 採点（2019〜2022年）
+        python backtest/benter_s2.py chain           # 材料を1種類ずつ足して競わせる（PREREG_benter_s2b_20261227.md）
 """
 import json
 import os
@@ -64,18 +65,23 @@ def loss(p, rk, st):
     return (x[k > 0] / k[k > 0]).mean()
 
 
-def train(name):
+def train(name, groups=(), shuffle=False):
     D = table()
-    X, n, rk, day = D["X"], D["n"], D["rk"].copy(), D["day"]
+    X = D["X"]
+    if groups:
+        import benter_feats as BF
+        Z = np.load(os.path.join(WORK, "benter_feats.npz"))
+        X = np.column_stack([X] + [Z[c] for g in groups for c in getattr(BF, g)])
+    n, rk, day = D["n"], D["rk"].copy(), D["day"]
     yr = day // 10000
     ry = np.repeat(yr, n)
     st, r = J.seg(np.repeat(np.arange(len(n)), n))
-    if name == "S0":                                           # レース内で着順を並べ替える
+    if shuffle:                                                # レース内で着順を並べ替える
         g = np.random.default_rng(77)
         rk = rk[np.lexsort((g.random(len(rk)), r))]
     out = np.full(len(rk), np.nan)
     its = {}
-    for Y in range(2019 if name == "S0" else 2016, 2023):
+    for Y in range(2019 if shuffle else 2016, 2023):
         a, b, c = (ry >= Y - 11) & (ry <= Y - 2), ry == Y - 1, ry == Y
         sa, ra = J.seg(r[a])
         sb, rb = J.seg(r[b])
@@ -84,7 +90,7 @@ def train(name):
         dva = lgb.Dataset(X[b], np.zeros(b.sum()), reference=dtr, params=P, free_raw_data=False).construct()
         f = objective(sa, ra, rk[a], w, 3 if name == "P" else 1)
         z = np.zeros(c.sum())
-        seeds = (1,) if name == "S0" else (1, 2, 3)
+        seeds = (1,) if shuffle else (1, 2, 3)
         for s in seeds:
             m = lgb.train({**P, "seed": s, "objective": f}, dtr, 600, valid_sets=[dva],
                           feval=lambda v, _: ("loss", loss(softmax(v, sb, rb), rk[b], sb), False), callbacks=[lgb.early_stopping(50, verbose=False)])
@@ -125,13 +131,50 @@ def as_pred(rid, num, p, t):
     return J.Pred(rid, num, p, top)
 
 
+def chain(t, boot):
+    """材料を1種類ずつ足す。良くなった時だけ残す"""
+    best, kept, log = "S", [], []
+    yr = t.day[J.seg(t.rid)[0]] // 10000
+
+    def load(k):
+        rid, num, p, _ = prob(k)
+        return as_pred(rid, num, p, t)
+    for g in ("G1", "G2", "G3", "G4"):
+        name = "S+" + "+".join(kept + [g])
+        if not os.path.exists(os.path.join(WORK, f"benter_f_{name}.npz")):
+            train(name, kept + [g])
+        b, c = load(best), load(name)
+        v = J.judge(b, c, t, boot, roi=False)
+        e = J.win_loss(J.aligned(c, t)[0], t) - J.win_loss(J.aligned(b, t)[0], t)
+        m = J.aligned(c, t)[1]
+        row = {"候補": name, "基準": best, "判定": v.result, "損失": round(v.detail["損失 候補"], 4), "差": [round(x, 4) for x in v.detail["損失の差"]],
+               "年ごとの差": {int(y): round(float(e[yr == y].mean()), 4) for y in np.unique(yr)}, "単複3着内": [round(float(x), 2) for x in
+               (t.tan[m].mean(), t.fuku[m].mean(), 100 * (t.rk[m] <= 3).mean())], "警告": v.warn}
+        log.append(row)
+        print(row, flush=True)
+        if v.result == "採用":
+            best, kept = name, kept + [g]
+    train("final0", kept, shuffle=True)
+    fin = {}
+    P_ = {"一様": as_pred(t.rid, t.num, 1 / np.repeat(np.diff(np.r_[J.seg(t.rid)[0], len(t.rid)]), np.diff(np.r_[J.seg(t.rid)[0], len(t.rid)])), t),
+          "現行": as_pred(t.rid, t.num, np.load(os.path.join(WORK, "benter_real.npz"))["base"], t), "市場": as_pred(t.rid, t.num, t.q, t)}
+    for b, c in (("一様", best), ("現行", best), ("市場", best), ("一様", "final0")):
+        v = J.judge(P_[b], load(c), t, boot, roi=False)
+        fin[f"{c} 対 {b}"] = [v.result, [round(x, 4) for x in v.detail["損失の差"]], v.warn]
+        print(f"{c} 対 {b}", fin[f"{c} 対 {b}"], flush=True)
+    with open(os.path.join(HERE, "store", "discovery", "benter_s2b.json"), "w", encoding="utf-8") as f:
+        json.dump({"残した材料": kept, "best": best, "経過": log, "最後": fin}, f, ensure_ascii=False, indent=1)
+
+
 def main():
     if ARGS[0] == "train":
-        return train(ARGS[1])
+        return train(ARGS[1], shuffle=ARGS[1] == "S0")
     D = np.load(os.path.join(WORK, "benter_real.npz"))
     t = J.Truth(*[D[k] for k in ("rid", "num", "day", "rk", "tan", "fuku", "q")])
     st, r = J.seg(t.rid)
     boot = J.Boot(t.day[st])
+    if ARGS[0] == "chain":
+        return chain(t, boot)
     uni = as_pred(t.rid, t.num, 1 / np.diff(np.r_[st, len(r)])[r], t)
     P_ = {"一様": uni, "現行": as_pred(t.rid, t.num, D["base"], t), "市場": as_pred(t.rid, t.num, t.q, t)}
     res = {"T": {}, "損失": {}, "判定": {}}
