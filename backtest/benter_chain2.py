@@ -58,7 +58,7 @@ def select():
     morning = now
     for k in ("V", "W"):
         tryit([add(now, k)], BI.KIND[k][0])
-    save({"経過": log, "朝用": morning, "10分前用": now})
+    save({"経過": log, "いま": now, "朝用": morning, "10分前用": now})
     print("朝用", morning, "／10分前用", now)
 
 
@@ -114,6 +114,7 @@ def confirm():
         cmp("並べ替え", "一様")
         r = res
         done = r[f"{use} 対 一様"]["差"][2] < 0 and r[f"{use} 対 現行"]["差"][2] < 0 and r["並べ替え 対 一様"]["差"][2] >= 0 and not r[f"{use} 対 市場"]["警告"]
+    d["いま"] = d["10分前用"]
     d["確かめ"] = res
     d["段階3に使う"] = use
     d["段階2"] = "合格" if use and done else "未達"
