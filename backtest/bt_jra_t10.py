@@ -7,6 +7,7 @@
 import argparse
 import concurrent.futures as cf
 import json
+import multiprocessing as mp
 import os
 import sys
 
@@ -29,6 +30,7 @@ PARAMS = {"learning_rate": 0.03, "num_leaves": 15, "min_data_in_leaf": 200, "fea
           "num_threads": 1, "deterministic": True, "force_row_wise": True, "data_random_seed": 1}
 N_FAKE = 5
 D = {}
+TABLE = {}
 
 
 def ready(M):
@@ -98,10 +100,16 @@ def one_year(job):
         s = np.sqrt(w[tr])
         c = np.linalg.lstsq(A[tr] * s[:, None], lab[tr] * s, rcond=None)[0]
         base, obj = A @ c, "regression"
-    mk = lambda m, ref=None: lgb.Dataset(X[m], lab[m], weight=None if w is None else w[m], init_score=base[m], reference=ref,   # noqa: E731
-                                         params=PARAMS, free_raw_data=False)
-    dtr = mk(tr)
-    dsp = mk(sp, dtr)
+    # 学習用の表（区切り済みの材料）は年が同じなら同じ。作り直さず、答え・重み・出発点だけを入れ替える
+    if TABLE.get("y") != y:
+        TABLE.clear()
+        d = lgb.Dataset(X[tr], lab[tr], params=PARAMS).construct()
+        TABLE.update(y=y, d=(d, lgb.Dataset(X[sp], lab[sp], reference=d, params=PARAMS).construct()))
+    dtr, dsp = TABLE["d"]
+    for d, m in ((dtr, tr), (dsp, sp)):
+        d.set_label(lab[m])
+        d.set_weight(None if w is None else w[m])
+        d.set_init_score(base[m])
     out, its = [], []
     for s in SEEDS:
         b = lgb.train({**PARAMS, "objective": obj, "boost_from_average": False, "seed": s, "feature_fraction_seed": s}, dtr, 2000, valid_sets=[dsp],
@@ -116,20 +124,21 @@ def one_year(job):
     return y, name, np.array(out), its, a
 
 
-def predict(tag, jobs, names=("R", "V")):
-    """全部の年の見込み（1点100円あたりの戻りの倍率）。{名前: 種×行}"""
-    todo = [(y, m, tag) for y in YEARS for m in names if (D["year"] == y).any()]
-    ev = {m: np.full((len(SEEDS), len(D["o"])), np.nan) for m in names}
-    prob, info = np.full((len(SEEDS), len(D["o"])), np.nan), {}
-    with cf.ProcessPoolExecutor(jobs) as ex:              # Linux は fork なので、表は写さずに共有される
-        for y, m, z, its, a in ex.map(one_year, todo):
+def predict(tags, jobs, names=("R", "V")):
+    """全部の年の見込み（1点100円あたりの戻りの倍率）。{偽データの番号: ({名前: 種×行}, 確率, 学習の情報)}。0 が本物"""
+    # 同じ年を続けて配る（表を使い回せる）。長い年から
+    todo = [(y, m, k) for y in sorted(YEARS, reverse=True) if (D["year"] == y).any() for k in tags for m in names]
+    out = {k: ({m: np.full((len(SEEDS), len(D["o"])), np.nan) for m in names}, np.full((len(SEEDS), len(D["o"])), np.nan), {}) for k in tags}
+    with cf.ProcessPoolExecutor(jobs, mp_context=mp.get_context("fork")) as ex:      # 表は写さずに共有される
+        for (_, _, k), (y, m, z, its, a) in zip(todo, ex.map(one_year, todo)):
+            ev, prob, info = out[k]
             te = D["year"] == y
             if m == "R":
                 prob[:, te] = z
                 z = z * D["o"][te]
             ev[m][:, te] = z
             info[f"{m}{y}"] = {"iter": its, "a": round(a, 4)}
-    return ev, prob, info
+    return out
 
 
 def pick(e, rule, years):
@@ -181,9 +190,10 @@ def main():
     res = {"n_race": len(D["n"]), "why": M["why"].tolist()}
     print("偽データ（オッズどおりの確率で勝ち馬を引き直した世界。手順は本番と同じ）")
     res["fake"] = []
+    every = predict(list(range(1, a.n_fake + 1)) + ([] if a.fake else [0]), a.jobs)
     for k in range(1, a.n_fake + 1):
         _, pay = fake(k)
-        ev, _, _ = predict(k, a.jobs)
+        ev, _, _ = every[k]
         for m in ev:
             e = ev[m].mean(0)
             _, rule = choose(e, pay)
@@ -193,7 +203,7 @@ def main():
     if a.fake:
         return
     pay = D["pay"]
-    ev, prob, info = predict(0, a.jobs)
+    ev, prob, info = every[0]
     res["info"] = info
     fin = np.isin(D["year"], list(FIN)) & D["use"]
     print("\n物差し（最終期間）")
