@@ -22,7 +22,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from build_jra_dataset import DUMP, OUT, S_KEY, S_UMA, S_KETTO, S_FIN, num  # noqa: E402
+from build_jra_dataset import DUMP, OUT, S_KEY, S_UMA, S_KETTO, num, finish  # noqa: E402
 
 WIN = 14
 
@@ -91,7 +91,7 @@ def main():
                 continue
             out = {}
             for r in se[k]:
-                if not num(r[S_FIN]):
+                if not finish(r):
                     continue
                 ws = [w for w in horse.get(r[S_KETTO], ()) if o - WIN <= w[0] < o]
                 H = [w for w in ws if w[1] == "H"]

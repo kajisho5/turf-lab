@@ -35,7 +35,25 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DUMP = [os.path.join(ROOT, "backtest", "jvdata", "target_all.txt"),
         os.path.join(ROOT, "backtest", "jvdata", "setup_2026.txt")]
-OUT = os.path.join(ROOT, "backtest", "nardata", "bt_jra.jsonl")
+if os.environ.get("JRA_DUMPS"):            # 元データの場所を変える時（os.pathsep 区切り）
+    DUMP = os.environ["JRA_DUMPS"].split(os.pathsep)
+OUT = os.environ.get("JRA_OUT") or os.path.join(ROOT, "backtest", "nardata", "bt_jra.jsonl")
+
+# ★厳密モード（JRA_STRICT=1・2026-12-26）★ 既定は切。切なら出力は今までと1バイトも変わらない。
+#   ① 騎手・調教師・時計の基準は「前の開催日まで」で作る（今までは日付とレース番号の順に足していたので、
+#      別の場でほぼ同時に走ったレースの結果が混ざっていた）
+#   ② 競走中止・失格の馬も出走馬として残す（着順は 99）。買っていれば外れなので、消すと回収率が良く出る
+STRICT = os.environ.get("JRA_STRICT") == "1"
+S_ABN = slice(331, 332)     # 異常区分 1取消 2発走除外 3競走除外 4競走中止 5失格 6落馬再騎乗 7降着
+
+
+def finish(r):
+    """着順。出走していない馬は None。厳密モードでは競走中止・失格を 99 にして残す"""
+    f = num(r[S_FIN])
+    if f:
+        return f
+    return 99 if STRICT and r[S_ABN] in (b"4", b"5") else None
+
 
 N_PAST = 3          # 地方と揃える。ここを変えると ar/fpf/np の意味が変わる
 
@@ -184,6 +202,8 @@ def main():
     jkr = collections.defaultdict(lambda: [0, 0])   # 騎手 -> [騎乗数, 複勝数]（リークなし）
     trr = collections.defaultdict(lambda: [0, 0])   # 調教師 -> [出走数, 複勝数]（同上）
 
+    later = []                                  # 厳密モード: その日に走った騎手・調教師（日が変わったら足す）
+    today = None
     n_out = skip = 0
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     # ★一時ファイルに書いてから差し替える★（地方側 build_dataset.py と同じ保護）
@@ -207,9 +227,15 @@ def main():
             band = str(dist // 200 * 200) if dist else None
 
             date = k[:8].decode()
+            if STRICT and date != today:
+                for tbl, nm, hit in later:
+                    e = tbl[nm]
+                    e[0] += 1
+                    e[1] += hit
+                later, today = [], date
             jyo = k[8:10].decode()
             rno = int(k[14:16])
-            fin = [(r, num(r[S_FIN])) for r in rows]
+            fin = [(r, finish(r)) for r in rows]
             live = [(r, f) for r, f in fin if f]
             fn = len(live)
             if fn < 5:
@@ -330,12 +356,16 @@ def main():
                 e[0] += 1
                 e[1] += (f <= 3)
                 _jk = r[S_JK].decode("cp932", "replace").strip()
-                if _jk:                                # 騎手の通算（特徴量計算の後＝リークなし）
+                if _jk and STRICT:
+                    later.append((jkr, _jk, f <= 3))
+                elif _jk:                              # 騎手の通算（特徴量計算の後＝リークなし）
                     j = jkr[_jk]
                     j[0] += 1
                     j[1] += (f <= 3)
                 _tr = r[S_TR].decode("cp932", "replace").strip()
-                if _tr:                                # 調教師の通算（同上）
+                if _tr and STRICT:
+                    later.append((trr, _tr, f <= 3))
+                elif _tr:                              # 調教師の通算（同上）
                     t_ = trr[_tr]
                     t_[0] += 1
                     t_[1] += (f <= 3)

@@ -26,7 +26,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from build_jra_dataset import (DUMP, OUT, S_KEY, S_UMA, S_KETTO, S_FIN, R_KEY, R_DIST, R_TRACK,  # noqa: E402
-                               R_SIBA_BABA, R_DIRT_BABA, num)
+                               R_SIBA_BABA, R_DIRT_BABA, num, finish, STRICT)
 
 S_KIN, S_BLK, S_TIME, S_3F = slice(288, 291), slice(294, 295), slice(338, 342), slice(390, 393)
 S_DMT, S_DMR = slice(537, 542), slice(550, 552)
@@ -89,10 +89,16 @@ def main():
     best = {}                                  # (馬,場,距離,芝ダ) -> 最速
     lastkin = {}
     blk_used = set()
+    later, today = [], None                    # 厳密モード: その日の勝ち時計（日が変わったら基準に足す）
     n = 0
     cov = collections.Counter()
     with open(OUT + ".cand", "w", encoding="utf-8") as fo:
         for k in sorted(se, key=lambda k: (k[:8].decode(), k[14:16].decode())):
+            if STRICT and k[:8] != today:
+                for a_, b_, t_ in later:
+                    bisect.insort(base_f[a_], t_)
+                    bisect.insort(base_c[b_], t_)
+                later, today = [], k[:8]
             r_ra = ra.get(k)
             if not r_ra:
                 continue
@@ -105,7 +111,7 @@ def main():
             kf, kc = (jyo, dist, tr, going), (jyo, dist, tr)
             bl = base_f[kf] if len(base_f[kf]) >= MIN_BASE else base_c[kc]
             base = med(bl) if len(bl) >= MIN_BASE else None
-            live = [r for r in se[k] if num(r[S_FIN])]
+            live = [r for r in se[k] if finish(r)]
             if len(live) < 5:
                 continue
             dms = [t_dm(r[S_DMT]) for r in live]
@@ -156,7 +162,9 @@ def main():
                     lastkin[h] = kin
                 if r[S_BLK] == b"1":
                     blk_used.add(h)
-                if num(r[S_FIN]) == 1 and t:
+                if num(r[S_FIN]) == 1 and t and STRICT:
+                    later.append((kf, kc, t))
+                elif num(r[S_FIN]) == 1 and t:
                     bisect.insort(base_f[kf], t)
                     bisect.insort(base_c[kc], t)
     print(f"出力 {os.path.basename(OUT)}.cand  {n:,}レース")
