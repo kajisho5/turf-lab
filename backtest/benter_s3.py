@@ -8,7 +8,6 @@ import os
 import sys
 
 import numpy as np
-from scipy.optimize import minimize
 
 ARGS = sys.argv[1:]
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -65,17 +64,27 @@ class Fit:
         self.y = w / np.add.reduceat(w.astype(float), self.st)[self.r]          # 同着は平均
         self.d = np.unique(day[self.st], return_inverse=True)[1]
 
-    def value(self, b, wt):
+    def step(self, b, wt):
+        """重み b での、1頭ごとの傾きと曲がり具合（ニュートン法の材料）"""
         p = S2.softmax(self.Z @ b, self.st, self.r)
-        L = -np.add.reduceat(self.y * np.log(np.clip(p, 1e-300, 1)), self.st)
         g = np.add.reduceat((p - self.y)[:, None] * self.Z, self.st, axis=0)
-        return (wt @ L) / wt.sum(), (wt @ g) / wt.sum()
+        m = np.add.reduceat(p[:, None] * self.Z, self.st, axis=0)
+        c = self.Z - m[self.r]
+        H = (c * (p * wt[self.r])[:, None]).T @ c
+        return wt @ g, H
 
     def solve(self, wt=None, x0=None):
+        """凸なので答えは1つ。ニュートン法で、動く幅が 1e-9 を切るまで"""
         wt = np.ones(len(self.st)) if wt is None else wt
-        x0 = np.full(self.Z.shape[1], 0.5) if x0 is None else x0
-        m = minimize(self.value, x0, args=(wt,), jac=True, method="BFGS", options={"gtol": 1e-7})
-        return m.x
+        x = np.full(self.Z.shape[1], 0.5) if x0 is None else x0.copy()
+        for _ in range(50):
+            g, H = self.step(x, wt)
+            d = np.linalg.solve(H, g)
+            d *= min(1, 1 / max(np.abs(d).max(), 1e-300))
+            x = x - d
+            if np.abs(d).max() < 1e-9:
+                return x
+        raise RuntimeError("当てはめが終わらない")
 
     def boot(self, n=1000, seed=J.SEED):
         x = self.solve()
