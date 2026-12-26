@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Benter型移行 段階3: オッズを使わない f と、10分前オッズの市場確率 q の合成。決まりは PREREG_benter_s3_20261227.md。
 使い方: python backtest/benter_s3.py table オッズ時系列.txt   # 2016〜2022年の表を作る（2023年以降の行は読み飛ばす）
-        python backtest/benter_s3.py fit 候補名               # 例: S+G1+G2（benter_f_候補名.npz を使う）
+        python backtest/benter_s3.py fit 候補名 [印]          # 例: S+G1+G2（benter_f_候補名.npz を使う）。印を付けると、結果を benter_s3_印.json に分けて残す
 """
 import concurrent.futures as cf
 import json
@@ -138,7 +138,7 @@ def walk(M, cols, boot=False):
     return p, W
 
 
-def fit(name):
+def fit(name, tag=""):
     M = load(name)
     R = np.load(os.path.join(WORK, "benter_real.npz"))
     t = J.Truth(*[R[k] for k in ("rid", "num", "day", "rk", "tan", "fuku", "q")])
@@ -177,9 +177,9 @@ def fit(name):
     res["完了条件"] = ok
     print(wc, ok)
     np.savez(os.path.join(WORK, "benter_p3.npz"), **{k: M[k] for k in ("rid", "num", "day", "rk", "o10", "ofin", "lnf", "lnq")}, p=pc)
-    with open(os.path.join(HERE, "store", "discovery", "benter_s3.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(HERE, "store", "discovery", f"benter_s3{tag and '_' + tag}.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":
-    {"table": table, "fit": fit}[ARGS[0]](ARGS[1])
+    {"table": table, "fit": fit}[ARGS[0]](*ARGS[1:])
