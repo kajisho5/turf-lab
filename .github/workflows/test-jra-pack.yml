@@ -1,0 +1,19 @@
+# 中央データの圧縮と読み取りの試験。作り物のデータだけで動く（鍵も本物のデータも使わない）
+name: test-jra-pack
+on:
+  pull_request:
+    paths: ["backtest/jra_*.py", "backtest/test_jra_pack.py", ".github/workflows/test-jra-pack.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet numpy==2.5.3 zstandard==0.25.0
+      - run: python backtest/test_jra_pack.py

@@ -4,8 +4,9 @@
 入力は1つの束ファイルか、4つのファイル（本体 .jsonl / .cand / .chokyo / 時系列オッズ）。
   load_ref   素直な実装（正解役。全部読んで1つずつ詰める。速くしない）
   load_fast  2015年より前の行は中身を開かずに飛ばし、残りを複数のプロセスで読む
-  load       load_fast の答えを保存しておき、入力もプログラムも同じなら読み戻す（保存データも毎回ハッシュで確かめる）
-3つは同じ答えを返す。確かめ方: python backtest/jra_matrix.py --mode ref|fast|cache --threads N 束ファイル → 答えのハッシュが出る
+  load_table 圧縮した表（jra_pack.py の .tbl）から直接作る。文字を数字に直さないので、いちばん速い
+  load       入力が .tbl なら load_table、そうでなければ load_fast。その答えを保存しておき、入力もプログラムも同じなら読み戻す（保存データも毎回ハッシュで確かめる）
+どれも同じ答えを返す。確かめ方: python backtest/jra_matrix.py --mode ref|fast|table|cache --threads N 束ファイル → 答えのハッシュが出る
 """
 import concurrent.futures as cf
 import hashlib
@@ -17,6 +18,9 @@ import sys
 import zipfile
 
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import jra_pack as JP   # noqa: E402
 
 FROM = "20150115"
 SURF = {"芝": 0.0, "ダート": 1.0, "ダ": 1.0, "障害": 2.0}
@@ -171,6 +175,167 @@ def load_fast(src, threads=None):
     return pack([r for p in parts for r in p])
 
 
+# ---- 圧縮した表から直接作る
+def _pick(keys, want):
+    """want の各値が keys の何番目か。無ければ -1、同じ値が2つあれば後の方（dict に入れた時と同じ）"""
+    if not len(keys):
+        return np.full(len(want), -1)
+    o = np.argsort(keys, kind="stable")
+    k = keys[o]
+    i = np.searchsorted(k, want, "right") - 1
+    return np.where((i >= 0) & (k[i] == want), o[i], -1)
+
+
+def _ids(col):
+    """レース番号の列 → 整数。海外のレース（場が K6 など）は数字にできないので、文字から決まる負の数にする。
+    時系列オッズは中央の開催しか無いので、海外のレースは「T10オッズ欠け」で外れる"""
+    if col.kind != "s":
+        return col.num().astype(np.int64)
+    q = [x[1:-1] for x in col.aux]
+    return np.array([int(x) if x.isdigit() else -int.from_bytes(hashlib.sha256(x.encode()).digest()[:7], "big") for x in q], np.int64)[col.w]
+
+
+def _ts_dense(raw, rids):
+    """時系列の bytes → [レース, 印, 馬番] の単勝オッズ×10（0 = 無い）"""
+    od = np.zeros((len(rids), len(TAGS), 100), np.int16)
+    a, w = np.frombuffer(raw, np.uint8), 271
+    one = raw.find(b"\n") + 1                                # 1行の長さ。全部の行が同じ長さなら、切り分けずに表として見る
+    L = a.reshape(-1, one) if one > w + 1 and len(a) % one == 0 else None
+    if L is not None and (L[:, -1] == 10).all() and np.count_nonzero(a == 10) == len(L):
+        L = L[:, :w]
+    else:
+        end = np.flatnonzero(a == 10)
+        if len(a) and a[-1] != 10:
+            end = np.append(end, len(a))
+        st = np.concatenate([[0], end[:-1] + 1]).astype(np.int64) if len(end) else end
+        n = end - st                                         # 改行を除いた長さ
+        n = n - ((n > 0) & (a[np.maximum(end - 1, 0)] == 13))
+        st, n = st[n >= 260], n[n >= 260]
+        if not len(st):
+            return od
+        L = np.append(a, np.full(w, 32, np.uint8))[st[:, None] + np.arange(w)]
+        L[np.arange(w) >= n[:, None]] = 32
+    rc = L[:, np.r_[15:25, 29:31]] - 48                      # uint8 なので、数字でなければ 9 より大きくなる
+    key = np.where((rc <= 9).all(1), rc @ 10 ** np.arange(11, -1, -1), -1)
+    tag = np.full(len(L), -1)
+    for i, t in enumerate(TAGS):
+        tag[(L[:, :3] == np.frombuffer(t.encode(), np.uint8)).all(1)] = i
+    ri = _pick(rids, key)
+    use = np.flatnonzero((ri >= 0) & (tag >= 0))
+    last = _pick(ri[use] * 8 + tag[use], np.unique(ri[use] * 8 + tag[use]))      # 同じ印の行が2つあれば後の方だけ
+    use = use[last]
+    d = L[use, 47:w].reshape(len(use), 28, 8)[:, :, :6] - 48  # [行, 馬, 馬番2桁とオッズ4桁]
+    g = (d <= 9).all(2)
+    d = d.astype(np.int16)
+    o = d[:, :, 2] * 1000 + d[:, :, 3] * 100 + d[:, :, 4] * 10 + d[:, :, 5]
+    i, j = np.nonzero(g & (o > 0))
+    od[ri[use[i]], tag[use[i]], d[i, j, 0] * 10 + d[i, j, 1]] = o[i, j]
+    return od
+
+
+def load_table(src):
+    """src = [本体, cand, chokyo] の Table と、時系列の bytes"""
+    M, C, K, ts = src
+    if not M.h["n"][0]:
+        return pack([])
+    rid, nh = _ids(M["R.rid"]), M["R.#h"].w.astype(np.int64)
+    keep = M["R.d"].num() >= int(FROM)
+    order = np.flatnonzero(keep)
+    order = order[np.argsort(rid[order], kind="stable")]
+    if not len(order):
+        return pack([])
+    first = np.concatenate([[0], np.cumsum(nh)])
+    rid, cnt = rid[order], nh[order]
+    row = np.repeat(first[order] - np.concatenate([[0], np.cumsum(cnt)[:-1]]), cnt) + np.arange(cnt.sum())
+    race = np.repeat(np.arange(len(order)), cnt)
+    rk = M["H.rk"].num()[row]
+    live = ~np.isnan(rk)
+    row, race, rk = row[live], race[live], rk[live]
+    n = np.bincount(race, minlength=len(order))
+    num = M["H.n"].num()[row].astype(np.int64)
+
+    def side(T):
+        """cand / chokyo の、各馬の行（無ければ -1）と、レースごとに中身があるか"""
+        if not T.h["n"][0]:
+            return np.full(len(row), -1), np.zeros(len(order), bool)
+        i = _pick(_ids(T["R.rid"]), rid)
+        c = T["R.#h"].w.astype(np.int64)
+        f = np.concatenate([[0], np.cumsum(c)])
+        own = np.repeat(np.arange(len(c)), c)
+        hn = T["H.#num"].num().astype(np.int64) if len(own) else np.zeros(0, np.int64)
+        return _pick(own * 1000 + hn, np.where(i[race] >= 0, i[race] * 1000 + num, -1)), (i >= 0) & (c[i] > 0) & (len(f) > 0)
+    ci, has = side(C)
+    ki, _ = side(K)
+    od = _ts_dense(ts, rid)
+    t10 = od[race, 1, num] > 0
+    why = np.full(len(order), -1)
+    why[np.bincount(race, rk == 1, len(order)) == 0] = 3
+    why[np.bincount(race, ~t10, len(order)) > 0] = 2
+    why[n < 5] = 1
+    why[~has] = 0
+    good = why < 0
+    h = good[race]
+    row, race, rk, num, ci, ki = row[h], race[h], rk[h], num[h], ci[h], ki[h]
+    X = np.full((len(COLS), len(row)), np.nan, np.float32)
+
+    def plan(at):
+        """読む行の範囲と、書く先。続いた行をそのまま使える時は、並べ替えない"""
+        g = np.flatnonzero(at >= 0)
+        if not len(g):
+            return None
+        q = at[g]
+        lo, hi = int(q.min()), int(q.max()) + 1
+        return lo, hi, slice(None) if len(g) == len(at) else g, slice(None) if hi - lo == len(q) and (np.diff(q) == 1).all() else q - lo
+
+    def fill(j, T, k, pl):
+        if pl and k in T:
+            X[j, pl[2]] = T[k].num(pl[0], pl[1])[pl[3]]
+    pm, pc, pk = plan(row), plan(ci), plan(ki)
+    for j, f in enumerate(COLS):
+        if f == "dist":
+            if "R.dist" in M:
+                v = M["R.dist"].num()[order]
+                X[j] = np.where(v == 0, np.nan, v)[race]
+        elif f == "fn":
+            X[j] = n[race]
+        elif j < len(F) + len(EX):
+            fill(j, M, "H." + f, pm)
+        elif j < len(F) + len(EX) + len(CAND):
+            fill(j, C, "H." + f, pc)
+        else:
+            fill(j, K, "H." + f, pk)
+    O = np.where((v := od[race, :, num]) > 0, v / 10, np.nan)
+    # 払戻
+    tan = np.zeros((len(order), 100))
+    none = np.ones(len(order), bool)
+    if "R.pay" in M:
+        p = M["R.pay"]
+        at = np.full(len(p.m), -1)
+        at[p.m == JP.HAS] = p.w
+        i_ = np.flatnonzero(good & (at[order] >= 0))
+        for i, t in zip(i_.tolist(), json.loads("[" + ",".join([p.aux[x] for x in at[order[i_]].tolist()]) + "]")):
+            for k, y in (t.get("tan") or {}).items():
+                none[i] = False
+                if k.isdigit() and str(int(k)) == k and int(k) < 100:
+                    tan[i, int(k)] = float(y or 0)
+    n1 = np.bincount(race, rk == 1, len(order))
+    pay = np.where(none[race], np.where(rk == 1, np.where(n1[race] == 1, O[:, 4] * 100, np.nan), 0.0), tan[race, num])
+    w = np.zeros(len(WHY) + 1, np.int64)
+    w[:len(WHY)] = np.bincount(why[~good], minlength=len(WHY))
+    w[len(WHY)] = (good & none).sum()
+    return {"X": np.ascontiguousarray(X.T), "num": num.astype(np.int16), "rk": rk.astype(np.int16), "odds": O, "pay": pay, "n": n[good].astype(np.int32), "rid": rid[good], "why": w}
+
+
+def open_tables(src):
+    """[本体.tbl, cand.tbl, chokyo.tbl, 時系列（.zst でもよい）]。束ファイルなら、その場で表にする（確かめる時用）"""
+    if isinstance(src, str):
+        a = split_bundle(src)
+        return [JP.Table(JP.pack_lines(x)) for x in a[:3]] + ["".join(a[3]).encode("ascii", "replace")]
+    with JP.open_bin(src[3]) as f:
+        ts = f.read()
+    return [JP.Table(p) for p in src[:3]] + [ts]
+
+
 # ---- 保存しておく
 def key_of(src):
     h = hashlib.sha256()
@@ -186,6 +351,8 @@ def key_of(src):
 
 
 def load(src, cache=None, threads=None):
+    if not isinstance(src, str) and str(src[0]).endswith(".tbl"):
+        return load_table(open_tables(src))
     if not cache:
         return load_fast(src, threads)
     path = os.path.join(cache, key_of(src) + ".npz")
@@ -228,4 +395,4 @@ if __name__ == "__main__":
     ap.add_argument("src", nargs="+")
     a = ap.parse_args()
     s = a.src[0] if len(a.src) == 1 else a.src
-    print(digest(load_ref(s) if a.mode == "ref" else load_fast(s, a.threads) if a.mode == "fast" else load(s, a.cache, a.threads)))
+    print(digest(load_ref(s) if a.mode == "ref" else load_fast(s, a.threads) if a.mode == "fast" else load_table(open_tables(s)) if a.mode == "table" else load(s, a.cache, a.threads)))

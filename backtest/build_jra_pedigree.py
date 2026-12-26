@@ -32,6 +32,8 @@ import os
 import re
 import sys
 
+import jra_zst  # 同じフォルダ。元データが .zst だけの時も読む
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UMDIR = r"C:\TFJV\UM_DATA"
 DUMP = [os.path.join(ROOT, "backtest", "jvdata", "target_all.txt"),
@@ -157,8 +159,8 @@ def main():
     grades = {}                      # レースキー -> 格付け(GI/GII/GIII/重賞)
     field = collections.Counter()   # レースキー -> 出走頭数（実出走で数える）
     for path in DUMP:
-        if os.path.exists(path):
-            with open(path, "rb") as f:
+        if jra_zst.exists(path):
+            with jra_zst.open_bin(path) as f:
                 for line in f:
                     t = line[:2]
                     if t == b"HR":
@@ -197,9 +199,9 @@ def main():
     miss = 0
 
     for path in DUMP:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 if line[:2] != b"SE":
                     continue

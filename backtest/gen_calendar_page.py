@@ -26,6 +26,7 @@ from urllib.parse import quote
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import jra_zst  # noqa: E402
 import site_config                                            # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -73,9 +74,9 @@ def main():
     winners = {}
     jwinners = {}   # レースキー -> 勝った騎手名
     for path in DUMP:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 t = line[:2]
                 if t == b"RA":

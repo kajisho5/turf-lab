@@ -17,6 +17,8 @@ import json
 import os
 import sys
 
+import jra_zst  # 同じフォルダ。元データが .zst だけの時も読む
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DUMP = [os.path.join(ROOT, "backtest", "jvdata", "target_all.txt"),
         os.path.join(ROOT, "backtest", "jvdata", "setup_2026.txt")]
@@ -52,14 +54,14 @@ def main():
     races = set()
 
     for path in DUMP:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             continue
         # ★2周する★ 払戻(HR)がSEより後ろに出ることがあるので、先に払戻を全部集める
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 if line[:2] == b"HR":
                     pays[line[H_KEY]] = fuku_of(line)
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 if line[:2] != b"SE":
                     continue

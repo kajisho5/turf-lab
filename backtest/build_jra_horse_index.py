@@ -20,6 +20,8 @@ import json
 import os
 import sys
 
+import jra_zst  # 同じフォルダ。元データが .zst だけの時も読む
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DUMP = [os.path.join(ROOT, "backtest", "jvdata", "target_all.txt"),
         os.path.join(ROOT, "backtest", "jvdata", "setup_2026.txt")]
@@ -38,8 +40,8 @@ def main():
     # レースごとの距離（RAから）
     dist = {}
     for path in DUMP:
-        if os.path.exists(path):
-            with open(path, "rb") as f:
+        if jra_zst.exists(path):
+            with jra_zst.open_bin(path) as f:
                 for line in f:
                     if line[:2] == b"RA":
                         k = line[R_KEY]
@@ -57,9 +59,9 @@ def main():
     quart = collections.defaultdict(lambda: [[0, 0], [0, 0], [0, 0], [0, 0]])
 
     for path in DUMP:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 if line[:2] != b"SE":
                     continue

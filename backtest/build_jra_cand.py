@@ -25,6 +25,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import jra_zst  # noqa: E402
 from build_jra_dataset import (DUMP, OUT, S_KEY, S_UMA, S_KETTO, S_FIN, R_KEY, R_DIST, R_TRACK,  # noqa: E402
                                R_SIBA_BABA, R_DIRT_BABA, num, finish, STRICT)
 
@@ -59,18 +60,18 @@ def main():
     ra = {}
     se = collections.defaultdict(list)
     for path in DUMP:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 if line[:2] == b"SE":
                     se[line[S_KEY]].append(line)
                 elif line[:2] == b"RA":
                     ra[line[R_KEY]] = line
     for path in [x for x in os.environ.get("JRA_EXTRA_DUMPS", "").split(os.pathsep) if x]:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 if line[:2] == b"SE":
                     rows, kt = se[line[S_KEY]], line[S_KETTO]

@@ -22,6 +22,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import jra_zst  # noqa: E402
 from build_jra_dataset import DUMP, OUT, S_KEY, S_UMA, S_KETTO, num, finish  # noqa: E402
 
 WIN = 14
@@ -34,10 +35,10 @@ def dnum(s):
 def main():
     raw = collections.defaultdict(list)       # (日,トレセン,種別) -> [(馬, 4F, 終い1F)]
     for path in [x for x in os.environ.get("JRA_CHOKYO", "").split(os.pathsep) if x]:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             print(f"  無い: {path}")
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for l in f:
                 t = l[:2]
                 if t == b"HC":
@@ -71,9 +72,9 @@ def main():
 
     se = collections.defaultdict(list)
     for path in DUMP + [x for x in os.environ.get("JRA_EXTRA_DUMPS", "").split(os.pathsep) if x]:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 if line[:2] == b"SE" and line[11:19].decode("ascii", "replace") >= days[0]:
                     rows, kt = se[line[S_KEY]], line[S_KETTO]

@@ -26,6 +26,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import jra_zst  # noqa: E402
 from gen_calendar_page import norm, GRADE, JYO         # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -69,9 +70,9 @@ def main():
     ra = {}
     tan = {}
     for path in DUMP:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 t = line[:2]
                 if t == b"RA":
@@ -111,9 +112,9 @@ def main():
     # SE をレース単位でまとめる
     se_by_race = collections.defaultdict(list)
     for path in DUMP:
-        if not os.path.exists(path):
+        if not jra_zst.exists(path):
             continue
-        with open(path, "rb") as f:
+        with jra_zst.open_bin(path) as f:
             for line in f:
                 if line[:2] != b"SE":
                     continue
