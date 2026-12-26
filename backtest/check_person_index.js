@@ -40,12 +40,12 @@ function loadJson(f) {
 }
 
 const html = fs.readFileSync(path.join(ROOT, 'deploy', 'tweet.html'), 'utf8');
-const body = ['_jkNorm', 'jkrOf', 'trrOf', '_pedOf'].map(n => grabFn(html, n)).join('\n');
+const body = ['_jkNorm', '_byCode', 'jkrOf', 'trrOf', '_pedOf'].map(n => grabFn(html, n)).join('\n');
 
 const IDX = {
   jockeys: loadJson('jockeys.json'), trainers: loadJson('trainers.json'),
   sires: loadJson('sires.json'), jraJockeys: loadJson('jra_jockeys.json'),
-  jraTrainers: loadJson('jra_trainers.json'),
+  jraTrainers: loadJson('jra_trainers.json'), jraCodes: loadJson('jra_codes.json'),
 };
 const missing = Object.entries(IDX).filter(([, v]) => !v).map(([k]) => k);
 if (missing.length) {
@@ -55,12 +55,12 @@ if (missing.length) {
 }
 
 function api(mode) {
-  return new Function('MODE', '_LTR_JIDX', '_LTR_TIDX', '_LTR_SIDX', '_LTR_DIDX',
+  return new Function('MODE', '_LTR_JIDX', '_LTR_TIDX', '_LTR_SIDX', '_LTR_DIDX', '_LTR_CODES',
     body + '; return { jkrOf, trrOf, _pedOf, _jkNorm };')(
     mode,
     { nar: IDX.jockeys, jra: IDX.jraJockeys },
     { nar: IDX.trainers, jra: IDX.jraTrainers },
-    { nar: IDX.sires }, {});
+    { nar: IDX.sires }, {}, IDX.jraCodes);
 }
 const nar = api('nar'), jra = api('jra');
 
@@ -97,6 +97,20 @@ for (const key of topKeys(IDX.sires, 10)) {
 for (const nm of ['C.ルメール', 'M.デムーロ', 'ルメール', 'モレイラ']) {
   if (jra.jkrOf(nm) == null) fail(`中央騎手 「${nm}」が引けない`);
 }
+// 4b) ★中央の出馬表の書き方そのまま（短い名前＋番号）で引けること★ 2026-12-27
+//     それまでは「戸崎圭」「松山」「栗東・友道」が索引（戸崎圭太・松山弘平・友道康夫）に当たらず、
+//     エラーも出ないまま、騎手の96%・調教師の全員が空で計算していた。
+for (const [short, id, full] of [['戸崎圭', '05386', '戸崎圭太'], ['松山', '01126', '松山弘平'], ['川田', '01088', '川田将雅'],
+  ['ルメー', '05339', 'ルメール'], ['Ｃデム', '05473', 'Ｃ．デム'], ['岩田望', '01174', '岩田望来'], ['武豊', '00666', '武豊']]) {
+  const want = IDX.jraJockeys[full] && IDX.jraJockeys[full][0] / 100;
+  if (want == null || jra.jkrOf(short, id) !== want) fail(`中央騎手 「${short}」(${id}) が ${full} の値にならない`);
+}
+for (const [short, id, full] of [['栗東・友道', '01061', '友道康夫'], ['栗東・斉藤崇', '01151', '斉藤崇史'], ['美浦・木村', '01126', '木村哲也']]) {
+  const want = IDX.jraTrainers[full] && IDX.jraTrainers[full][0] / 100;
+  if (want == null || jra.trrOf(short, id) !== want) fail(`中央厩舎 「${short}」(${id}) が ${full} の値にならない`);
+}
+// 地方では番号を使わない（番号の付け方が違う）
+if (nar.jkrOf('川田将雅', '00666') !== nar.jkrOf('川田将雅')) fail('地方の騎手が中央の番号で引かれている');
 // 5) 存在しない名前は null であること（何でも引けてしまうと誤った値を渡す）
 for (const nm of ['ぜんぜんいない騎手', '']) {
   if (nar.jkrOf(nm) != null) fail(`実在しない「${nm}」に値が返る（引きすぎ）`);

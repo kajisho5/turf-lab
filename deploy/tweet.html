@@ -2619,8 +2619,10 @@ function loadLtrJockeyIndex(){
   _LTR_JIDX_P[m]=Promise.all([
     g(fj), g(ft),
     (m==="nar")? g("data/sires.json") : Promise.resolve(null),
-    (m==="nar")? g("data/damsires.json") : Promise.resolve(null)
+    (m==="nar")? g("data/damsires.json") : Promise.resolve(null),
+    (m==="jra")? g("data/jra_codes.json") : Promise.resolve(null)
   ]).then(function(a){
+    if(a[4]) _LTR_CODES=a[4];
     if(a[0]) _LTR_JIDX[m]=a[0];
     if(a[1]) _LTR_TIDX[m]=a[1];
     if(a[2]) _LTR_SIDX[m]=a[2];
@@ -2630,6 +2632,17 @@ function loadLtrJockeyIndex(){
   return _LTR_JIDX_P[m];
 }
 var _LTR_TIDX={}, _LTR_SIDX={}, _LTR_DIDX={};
+/* ★中央は番号で引く（2026-12-27）★ 出馬表の名前は「戸崎圭」「松山」と短く、索引（戸崎圭太・松山弘平）に当たらない。
+   騎手・調教師の番号は netkeiba と JV-Data で同じなので、番号→索引の名前（data/jra_codes.json）で引く。
+   番号が載っている人は、索引に無ければ欠損（50走未満）で確定。名前では探し直さない（別人に当たるのを防ぐ）。
+   返り値: undefined＝番号では分からない（今までどおり名前で探す） */
+var _LTR_CODES=null;
+function _byCode(kind, id, idx){
+  var nm=(MODE==="jra" && id && _LTR_CODES && _LTR_CODES[kind]) ? _LTR_CODES[kind][String(id)] : null;
+  if(!nm) return undefined;
+  var e=idx[nm];
+  return (e && e[0]!=null)? e[0]/100 : null;
+}
 /* 父・母父の事前複勝率。索引のキーは元データの表記そのまま（英字馬名は空白除去済み） */
 function _pedOf(idxMap, name){
   var m=(MODE==="jra")?"jra":"nar";
@@ -2644,9 +2657,10 @@ function _pedOf(idxMap, name){
 }
 /* 調教師の事前複勝率。名前の切り方は騎手と同じ（地方3文字/中央4文字）。
    ★出馬表の trainer は「美浦・田中博康」のように所属付き★ 中黒より後ろが名前。 */
-function trrOf(name){
+function trrOf(name, id){
   var m=(MODE==="jra")?"jra":"nar";
   var idx=_LTR_TIDX[m]; if(!idx) return null;
+  var c=_byCode("t", id, idx); if(c!==undefined) return c;
   var n=_jkNorm(String(name||"").split(/[・･]/).pop()); if(!n) return null;
   var e=idx[n];
   if(!e && n.length>4) e=idx[n.slice(0,4)];
@@ -2664,9 +2678,10 @@ function _jkNorm(s){
   return String(s||"").replace(/^[A-Za-z]{1,2}\s*[.．]\s*/,"")
                       .replace(/[^一-龥々ぁ-んァ-ヺーA-Za-z.]/g,"");
 }
-function jkrOf(name){
+function jkrOf(name, id){
   var m=(MODE==="jra")?"jra":"nar";
   var idx=_LTR_JIDX[m]; if(!idx) return null;
+  var c=_byCode("j", id, idx); if(c!==undefined) return c;
   var n=_jkNorm(name); if(!n) return null;
   /* 元データ側で名前が切られているので、完全一致→4文字→3文字と短くして探す。
      中央(JV-Data)は8バイト=4文字（「佐々木大輔」→「佐々木大」）、
@@ -2843,8 +2858,8 @@ function ltrFeatTweet(num, ctx, fn, trackName){
     })(),
     /* ★2026-07-30 騎手の事前複勝率★ 騎手は前日発表＝事前情報。
        索引に無い（50騎乗未満・新人）なら null＝学習時の欠損と同じ扱い。 */
-    jkr:jkrOf(e.jockey),
-    trr:trrOf(e.trainer),
+    jkr:jkrOf(e.jockey, e.jockeyId),
+    trr:trrOf(e.trainer, e.trainerId),
     sir:_pedOf(_LTR_SIDX, e.sire),
     dms:_pedOf(_LTR_DIDX, e.damsire)
   };
