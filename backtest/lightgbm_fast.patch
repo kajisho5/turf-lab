@@ -1,0 +1,147 @@
+--- a/src/io/multi_val_dense_bin.hpp
++++ b/src/io/multi_val_dense_bin.hpp
+@@ -15,8 +15,13 @@
+ #include <cstring>
+ #include <vector>
+ 
++#include <emmintrin.h>
++#include <type_traits>
++
+ namespace LightGBM {
+ 
++inline std::vector<int8_t>& UltraUsed() { static std::vector<int8_t> v; return v; }
++
+ template <typename VAL_T>
+ class MultiValDenseBin : public MultiValBin {
+  public:
+@@ -56,9 +61,60 @@
+     return false;
+   }
+ 
++  // K rows at a time. Every bin still receives the rows in the same order, so each sum is the same to the last bit.
++  // Columns this tree does not use (UltraUsed) are left out.
++  template<int K, bool USE_INDICES, bool ORDERED>
++  void Ultra(const data_size_t* data_indices, data_size_t start, data_size_t end,
++    const score_t* gradients, const score_t* hessians, hist_t* out) const {
++    const VAL_T* const base = data_.data();
++    std::vector<uint32_t> col, off;
++    const auto& used = UltraUsed();
++    for (int j = 0; j < num_feature_; ++j) {
++      if (used.empty() || used[j]) { col.push_back(j); off.push_back(offsets_[j]); }
++    }
++    const uint32_t* const __restrict__ c = col.data();
++    const uint32_t* const __restrict__ o = off.data();
++    const int m = static_cast<int>(col.size());
++    const data_size_t pf = 32;
++    data_size_t i = start;
++    auto run = [&](auto kk) {
++      constexpr int R = decltype(kk)::value;
++      for (; i + R <= end; i += R) {
++        const VAL_T* row[R];
++        __m128d gh[R];
++        for (int k = 0; k < R; ++k) {
++          const auto idx = USE_INDICES ? data_indices[i + k] : i + k;
++          row[k] = base + RowPtr(idx);
++          const auto gi = ORDERED ? i + k : idx;
++          gh[k] = _mm_set_pd(hessians[gi], gradients[gi]);
++          if (USE_INDICES && i + k + pf < end) {
++            const auto p = data_indices[i + k + pf];
++            _mm_prefetch(reinterpret_cast<const char*>(base + RowPtr(p)), _MM_HINT_T0);
++            if (!ORDERED) {
++              _mm_prefetch(reinterpret_cast<const char*>(gradients + p), _MM_HINT_T0);
++              _mm_prefetch(reinterpret_cast<const char*>(hessians + p), _MM_HINT_T0);
++            }
++          }
++        }
++        for (int j = 0; j < m; ++j) {
++          hist_t* const h = out + (static_cast<size_t>(o[j]) << 1);
++          const uint32_t cj = c[j];
++          #pragma GCC unroll 8
++          for (int k = 0; k < R; ++k) {
++            hist_t* const q = h + (static_cast<size_t>(row[k][cj]) << 1);
++            _mm_storeu_pd(q, _mm_add_pd(_mm_loadu_pd(q), gh[k]));
++          }
++        }
++      }
++    };
++    run(std::integral_constant<int, K>());
++    run(std::integral_constant<int, 1>());
++  }
++
+   template<bool USE_INDICES, bool USE_PREFETCH, bool ORDERED>
+   void ConstructHistogramInner(const data_size_t* data_indices, data_size_t start, data_size_t end,
+     const score_t* gradients, const score_t* hessians, hist_t* out) const {
++    if (std::is_same<hist_t, double>::value) return Ultra<2, USE_INDICES, ORDERED>(data_indices, start, end, gradients, hessians, out);
+     data_size_t i = start;
+     hist_t* grad = out;
+     hist_t* hess = out + 1;
+--- a/src/io/dense_bin.hpp
++++ b/src/io/dense_bin.hpp
+@@ -344,6 +344,38 @@
+         missing_default_count = &lte_count;
+       }
+     }
++    if (!IS_4BIT && sizeof(VAL_T) == 1 && cnt > 256) {
++      // The side depends only on the bin, so ask the code below once per bin and then look it up without branches.
++      uint8_t left[256];
++      for (int b = 0; b < 256; ++b) {
++        const VAL_T bin = static_cast<VAL_T>(b);
++        bool l;
++        const bool dl = most_freq_bin <= threshold;
++        const bool ml = (MISS_IS_ZERO || MISS_IS_NA) && default_left;
++        const bool md = (MISS_IS_NA && MFB_IS_NA) || (MISS_IS_ZERO && MFB_IS_ZERO);
++        if (min_bin < max_bin) {
++          if ((MISS_IS_ZERO && !MFB_IS_ZERO && bin == t_zero_bin) || (MISS_IS_NA && !MFB_IS_NA && bin == maxb)) l = ml;
++          else if ((USE_MIN_BIN && (bin < minb || bin > maxb)) || (!USE_MIN_BIN && bin == 0)) l = md ? ml : dl;
++          else l = !(bin > th);
++        } else {
++          if (MISS_IS_ZERO && !MFB_IS_ZERO && bin == t_zero_bin) l = ml;
++          else if (bin != maxb) l = md ? ml : dl;
++          else l = (MISS_IS_NA && !MFB_IS_NA) ? ml : maxb <= th;
++        }
++        left[b] = l;
++      }
++      const uint8_t* const v = reinterpret_cast<const uint8_t*>(data_.data());
++      data_size_t a = 0, z = 0;
++      for (data_size_t i = 0; i < cnt; ++i) {
++        const data_size_t idx = data_indices[i];
++        const data_size_t l = left[v[idx]];
++        lte_indices[a] = idx;
++        gt_indices[z] = idx;
++        a += l;
++        z += 1 - l;
++      }
++      return a;
++    }
+     if (min_bin < max_bin) {
+       for (data_size_t i = 0; i < cnt; ++i) {
+         const data_size_t idx = data_indices[i];
+--- a/src/io/train_share_states.cpp
++++ b/src/io/train_share_states.cpp
+@@ -13,6 +13,8 @@
+ 
+ namespace LightGBM {
+ 
++inline std::vector<int8_t>& UltraUsed() { static std::vector<int8_t> v; return v; }
++
+ MultiValBinWrapper::MultiValBinWrapper(MultiValBin* bin, data_size_t num_data,
+   const std::vector<int>& feature_groups_contained, const int num_grad_quant_bins):
+     feature_groups_contained_(feature_groups_contained) {
+@@ -38,6 +40,7 @@
+   }
+   CopyMultiValBinSubset(group_feature_start, feature_groups,
+     is_feature_used, bagging_use_indices, bagging_indices_cnt);
++  if (is_use_subcol_) UltraUsed().clear();
+   const auto cur_multi_val_bin = (is_use_subcol_ || is_use_subrow_)
+         ? multi_val_bin_subset_.get()
+         : multi_val_bin_.get();
+@@ -264,6 +267,9 @@
+       ++total;
+     }
+   }
++  auto& ultra_used = UltraUsed();
++  ultra_used.assign(total, 0);
++  for (int u : used_feature_index) ultra_used[u] = 1;
+   const double k_subfeature_threshold = 0.6;
+   if (sum_used_dense_ratio >= sum_dense_ratio * k_subfeature_threshold) {
+     // only need to copy subset
