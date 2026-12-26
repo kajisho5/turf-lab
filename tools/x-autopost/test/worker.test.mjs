@@ -9,6 +9,9 @@ let code = readFileSync(join(src, "worker.js"), "utf8");
 const imp = 'import puppeteer from "@cloudflare/puppeteer";';
 if (!code.includes(imp)) { console.log("NG worker.js の読み込みの行が変わった"); process.exit(1); }
 writeFileSync(join(dir, "worker.mjs"), code.replace(imp, "const puppeteer = globalThis.__pp;").replace(/\.\/(posts|hits|guard)\.js/g, "./$1.js"));
+// worker.js の「5秒待って数え直す」などの待ちは、試験では待たずに進める（本当に待つと公開のたびに102秒かかる。2026-12-26）
+const realTimeout = globalThis.setTimeout; let waited = 0;
+globalThis.setTimeout = (f, ms, ...x) => { if (ms >= 1000) { waited += ms; ms = 0; } return realTimeout(f, ms, ...x); };
 let ok = 0, ng = 0;
 const eq = (n, a, b) => { const r = JSON.stringify(a) === JSON.stringify(b); r ? ok++ : (ng++, console.log("NG", n, JSON.stringify(a), JSON.stringify(b))); };
 const at = (s) => Date.parse(s + "+09:00");

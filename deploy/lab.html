@@ -942,9 +942,34 @@ function racesFromSaved(pl,krec){
 }
 function buildRealIndex(saved){
  const map={};
- saved.forEach(pl=>{const id=pl.date+"|"+pl.mode+"|"+pl.tc;map[id]={id,date:pl.date,mode:pl.mode,tc:pl.tc,track:pl.trackName||pl.tc,ts:pl.ts||0,payload:pl};});
- KAIKO.forEach(rec=>{const id=rec.date+"|"+rec.mode+"|"+rec.trackCode;if(map[id])map[id].krec=rec;else map[id]={id,date:rec.date,mode:rec.mode,tc:rec.trackCode,track:rec.track||rec.trackCode,ts:rec.ts||0,krec:rec};});
+ saved.forEach(pl=>{const id=pl.date+"|"+pl.mode+"|"+pl.tc;map[id]={id,date:pl.date,mode:pl.mode,tc:pl.tc,track:pl.trackName||pl.tc,ts:pl.ts||0,payload:pl.races?pl:null,onServer:!pl.races};});
+ KAIKO.forEach(rec=>{const id=rec.date+"|"+rec.mode+"|"+rec.trackCode;if(!map[id])map[id]={id,date:rec.date,mode:rec.mode,tc:rec.trackCode,track:rec.track||rec.trackCode,ts:rec.ts||0};map[id].hasK=true;});
  DAYS=Object.values(map).sort((a,b)=>(""+b.date).localeCompare(""+a.date)||(b.ts-a.ts));
+}
+/* 起動時は目次（日付と場）だけ読み、レースの中身は開いた日の分だけ取る（2026-12-26）。
+   前は全期間の予想を読んでいて、90MB・28秒かかっていた。取った日は持っておき、同じ日は取り直さない */
+async function getRecords(q){const r=await fetch(ODDS+q,{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);const j=await r.json();if(!j||!Array.isArray(j.records))throw new Error("中身が読めない");return j.records;}
+async function loadDay(day){
+ const ds=DAYS.filter(d=>d.date===day.date&&d.mode===day.mode);
+ const d8=encodeURIComponent(day.date),md=encodeURIComponent(day.mode);
+ const [ps,ks]=await Promise.all([
+  ds.some(d=>d.onServer&&!d.payload)?getRecords(`predictions.php?action=list&date=${d8}&mode=${md}`):[],
+  ds.some(d=>d.hasK&&!d.krec)?getRecords(`kaiko.php?action=list&date=${d8}`):[]]);
+ ds.forEach(d=>{
+  if(d.onServer&&!d.payload)d.payload=ps.find(p=>String(p.tc)===String(d.tc))||null;
+  if(d.hasK&&!d.krec)d.krec=ks.find(k=>k.mode===d.mode&&String(k.trackCode)===String(d.tc))||null;});
+}
+let OPENING=0;
+async function openDay(day){
+ const my=++OPENING, back=CURDAY; CURDAY=day.id;
+ const bar=$("#srcbar");if(bar)bar.innerHTML=`<span>読み込み中…</span>`;
+ try{await loadDay(day);}
+ catch(e){ if(my!==OPENING)return; CURDAY=back; SRC="live"; renderSrcBar();
+  if(bar){const m=document.createElement("span");m.setAttribute("role","alert");bar.style.flexWrap="wrap";m.style.flexBasis="100%";m.textContent=`この日のデータを読み込めませんでした（${e.message}）`;
+   const b=document.createElement("button");b.className="flt";b.style.cssText="white-space:nowrap;min-height:44px;padding:0 14px;background:var(--grn);color:#000;border:0;font-weight:700";b.textContent="もう一度読み込む";b.onclick=()=>openDay(day);bar.append(m,b);}
+  return; }
+ if(my!==OPENING)return;   // 待っている間に別の日が選ばれた
+ applyReal(day);
 }
 function applyReal(day){
  SRC="live";
@@ -963,21 +988,20 @@ function summaryFromKaiko(krec){ if(!krec||!krec.summary)return null; const s=kr
  return {label:"予測1位ベタ買い",win:`${s.o1||"?"}/${rc}`,winp:0,p3:`${s.o3||"?"}/${rc}`,p3p:0,tanROI:(s.inv?Math.round((s.tanRet||0)/s.inv*100)+"%":"–"),tanShu:"",fukROI:"",fukShu:""}; }
 function renderSrcBar(){const bar=$("#srcbar");if(!bar)return;
  if(SRC==="demo"){bar.innerHTML=`<span style="color:var(--ora)">● デモ</span><span>推奨馬まとめ(tweet)で予想を回すと、同じ端末のこのページに自動で実データが出ます。</span>`;return;}
- bar.innerHTML=`<span style="color:var(--grn)">● 実データ</span><select class="flt" id="daysel">${DAYS.map(d=>`<option value="${d.id}" ${d.id===CURDAY?"selected":""}>${(""+d.date).replace(/(\d{4})(\d{2})(\d{2})/,"$1/$2/$3")} ${d.track}（${d.mode==="jra"?"中央":"地方"}）${d.krec?"・結果":"・予想"}</option>`).join("")}</select>`;
- const sel=$("#daysel");if(sel)sel.onchange=()=>{CURDAY=sel.value;const d=DAYS.find(x=>x.id===sel.value);if(d)applyReal(d);};
+ bar.innerHTML=`<span style="color:var(--grn)">● 実データ</span><select class="flt" id="daysel">${DAYS.map(d=>`<option value="${d.id}" ${d.id===CURDAY?"selected":""}>${(""+d.date).replace(/(\d{4})(\d{2})(\d{2})/,"$1/$2/$3")} ${d.track}（${d.mode==="jra"?"中央":"地方"}）${d.hasK?"・結果":"・予想"}</option>`).join("")}</select>`;
+ const sel=$("#daysel");if(sel)sel.onchange=()=>{const d=DAYS.find(x=>x.id===sel.value);if(d)openDay(d);};
 }
 async function boot(){
  initChrome();
  let server=[];
- try{const r=await fetch(ODDS+"predictions.php?action=list",{cache:"no-store"});const j=await r.json();server=(j&&j.records)||[];}catch(_){}
- try{const r=await fetch(ODDS+"kaiko.php?action=list",{cache:"no-store"});const j=await r.json();KAIKO=(j&&j.records)||[];}catch(_){KAIKO=[];}
+ [server,KAIKO]=await Promise.all([getRecords("predictions.php?action=index").catch(()=>[]),getRecords("kaiko.php?action=index").catch(()=>[])]);
  const local=scanSaved();
  const seen={}, saved=[];
  server.forEach(pl=>{const k=pl.date+"|"+(pl.mode||"")+"|"+pl.tc;if(!seen[k]){seen[k]=1;saved.push(pl);}});
  local.forEach(pl=>{const k=pl.date+"|"+(pl.mode||"")+"|"+pl.tc;if(!seen[k]){seen[k]=1;saved.push(pl);}});
  buildRealIndex(saved);
  if(!DAYS.length){SRC="demo";DATA=DEMO;MODE="地方";VENUE="門別";loadVenue();renderSrcBar();render();return;}
- CURDAY=DAYS[0].id; applyReal(DAYS[0]);
+ openDay(DAYS[0]);
 }
 
 /* ===== events ===== */
@@ -987,7 +1011,7 @@ $("#modepick").addEventListener("click",()=>{
  if(SRC!=="live"){const ks=Object.keys(DATA.modes||{});if(ks.length<2)return;MODE=ks[(ks.indexOf(MODE)+1)%ks.length];VENUE=(DATA.modes[MODE]||[])[0];loadVenue();render();return;}
  const cur=(MODE==="中央")?"jra":"nar";const others=DAYS.filter(d=>d.mode!==cur);
  if(!others.length){return;}
- const d=others[0];CURDAY=d.id;applyReal(d);
+ openDay(others[0]);
 });
 $("#app").addEventListener("click",e=>{
  const rf=e.target.closest("#resfetch");if(rf){fetchResults(true);return;}
@@ -1037,7 +1061,7 @@ $("#themebtn")&&$("#themebtn").addEventListener("click",()=>{const dark=!documen
     const cur=DAYS.find(d=>d.id===CURDAY); const curMode=cur?cur.mode:"nar";
     const cand=DAYS.filter(d=>d.date===target);
     const p=cand.find(d=>d.mode===curMode)||cand[0];
-    if(p){ CURDAY=p.id; applyReal(p); }
+    if(p) openDay(p);
   });
 })();
 (function(){const set=(id,f)=>{const a=document.getElementById(id);if(a)a.href=ODDS+f;};set("navTweet","tweet.html");set("navKaiko","kaiko.html");set("navIndex","index.html");})();

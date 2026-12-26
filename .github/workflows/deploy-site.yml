@@ -104,6 +104,8 @@ jobs:
           node -e "new Function(require('fs').readFileSync('/tmp/script.js','utf8'))"
       - name: 採点の二重管理がずれていないか
         run: python3 backtest/check_scoring_sync.py && node backtest/check_strength_line.js
+      - name: ばんえいの材料の計算が、素直に数えた値と同じか
+        run: python3 backtest/test_banei_feats.py
       - name: 配信物を作れるか
         run: python3 cloudflare/build.py --site both
   deploy:

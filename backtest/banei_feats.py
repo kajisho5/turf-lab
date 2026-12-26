@@ -5,7 +5,7 @@
 材料は全部「そのレースより前に分かること」だけ。人気・オッズ・当日の馬体重・馬場の水分は使わない
 （当日の馬体重は朝8:30にはまだ出ていない。水分は測ったら効かなかった。docs/FACTS.md 2026-11-14）。
 """
-import csv, glob, io, json, math, os, zipfile, collections
+import bisect, csv, glob, io, json, math, os, zipfile, collections
 
 V = "帯広ば"
 NAN = float("nan")
@@ -55,7 +55,11 @@ def load(cache):
 
         def rd(key):
             n = [x for x in z.namelist() if key in x]
-            return csv.DictReader(io.TextIOWrapper(z.open(n[0]), encoding="utf-8-sig", errors="replace")) if n else []
+            if not n:
+                return []
+            f = z.open(n[0]); head = f.readline(); key = V.encode("utf-8")
+            body = b"".join(x for x in f if key in x)            # 帯広の行だけにしてからCSVとして読む（全部読むと2倍以上かかる）
+            return csv.DictReader(io.StringIO((head + body).decode("utf-8-sig", errors="replace"), newline=""))
         for r in rd("racelist"):
             if r["競馬場"] != V:
                 continue
@@ -90,7 +94,7 @@ def build(races):
     """レースごとに材料を作る。返り値の要素: {d, r, n, done, num[], rk[], pop[], pay, X[[...]]}
     done＝結果が入っているか。結果が入っているレースは着順のある馬だけ、これからのレースは全頭を数える"""
     hist = collections.defaultdict(list)     # 馬名 → [(日付, 着順÷頭数, 時計の良し悪し, 賞金, そりの重さ)]
-    jk = collections.defaultdict(list)       # 騎手 → [(日付, 3着内か)]
+    jk = collections.defaultdict(lambda: ([], [0]))   # 騎手 → (騎乗した日付の列, 3着内の累計)。races は日付順なので日付の列も昇順
     out = []
     for rc in races:
         fin = [h for h in rc["h"] if h["着順"].strip().isdigit()]
@@ -134,10 +138,12 @@ def build(races):
                 f["przchg"] = f["prize"] - math.log1p(H[-1][3])
                 f["przrel"] = f["prize"] - mean([math.log1p(x[3]) for x in H[-5:]])
             lim = str(int(rc["d"]) - 10000)                     # 1年前の同じ日
-            J = [x for x in jk[h["騎手名"]] if x[0] >= lim]
-            if len(J) >= 20:
-                f["jk3"] = sum(x[1] for x in J) / len(J)
-            f["jkn"] = len(J)
+            jd, jc = jk[h["騎手名"]]
+            i0 = bisect.bisect_left(jd, lim)                    # 1年前より前は数えない
+            nj = len(jd) - i0
+            if nj >= 20:
+                f["jk3"] = (jc[-1] - jc[i0]) / nj
+            f["jkn"] = nj
             f["fn"] = n
             nb = num(h["馬番"])
             if nb is not None:
@@ -159,7 +165,8 @@ def build(races):
             if t and mu is not None and sd and sd > 0:
                 z = max(-3.0, min(3.0, (mu - t) / sd))           # ＋なら同じレースの平均より速い
             hist[h["馬名"]].append((rc["d"], int(h["着順"]) / n, z, rc["prize"], num(h["負担重量"])))
-            jk[h["騎手名"]].append((rc["d"], 1 if int(h["着順"]) <= 3 else 0))
+            jd, jc = jk[h["騎手名"]]
+            jd.append(rc["d"]); jc.append(jc[-1] + (1 if int(h["着順"]) <= 3 else 0))
     return out
 
 

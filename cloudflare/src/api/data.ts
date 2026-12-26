@@ -8,6 +8,8 @@ import {
 /* ソースがリポに無いため、実物の応答から仕様を起こした:
  *   POST ?action=put  本文=1レコード（key で上書き・無ければ末尾に追加）→ {"ok":true}
  *   GET  ?action=list（既定）→ {"records":[...]}（最初に入った順）
+ *   GET  ?action=list&date=YYYYMMDD → その日の分だけ（2026-12-26 追加）
+ *   GET  ?action=index → 目次だけ（レースの中身と集計は入れない。並びは list と同じ。2026-12-26 追加）
  *   それ以外 → 400 {"error":"unknown action"}                                   */
 export async function kaiko(c: Ctx): Promise<Response> {
   const { env, req, url } = c;
@@ -23,6 +25,19 @@ export async function kaiko(c: Ctx): Promise<Response> {
          ON CONFLICT(k) DO UPDATE SET body=excluded.body`,
     ).bind(k, JSON.stringify(rec)).run();
     return json({ ok: true }, 200, H);
+  }
+  if (action === 'index') {
+    const rs = await env.DB.prepare(
+      `SELECT json_extract(body,'$.date') AS date, json_extract(body,'$.mode') AS mode, json_extract(body,'$.trackCode') AS trackCode,
+              json_extract(body,'$.track') AS track, json_extract(body,'$.ts') AS ts FROM kaiko ORDER BY seq`,
+    ).all();
+    return json({ records: rs.results }, 200, H);
+  }
+  const date = q(url, 'date') ?? '';
+  if (action === 'list' && date !== '') {
+    if (!/^\d{8}$/.test(date)) return json({ error: 'date=YYYYMMDD' }, 400, H);
+    const rs = await env.DB.prepare('SELECT body FROM kaiko WHERE k >= ? AND k < ? ORDER BY seq').bind(`${date}_`, `${date}\``).all<{ body: string }>();
+    return resp('{"records":[' + rs.results.map((r) => r.body).join(',') + ']}', 200, H);
   }
   if (action === 'list') {
     return streamJson(H, async (write) => {

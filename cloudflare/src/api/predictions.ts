@@ -85,6 +85,24 @@ export async function predictions(c: Ctx): Promise<Response> {
     return reply({ ok: true, key });
   }
 
+  /* ---- 目次（2026-12-26・lab.html の起動用。レースの中身は入れない）----
+     全件の list は90MBを超えて28秒かかるため、起動時はこれだけ読み、中身は開いた日の分だけ list で取る。
+     並びは list と同じ。場の名前は場ごとに1件だけ中身を開いて引く（全件を開くと約0.8秒かかる） */
+  if (action === 'index') {
+    const D8 = "date GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'";
+    const [rows, names] = await db.batch([
+      db.prepare(`SELECT k, date, COALESCE(mode_raw,'nar') AS mode, ts FROM predictions WHERE ${D8} ORDER BY date DESC, ts DESC, k ASC`),
+      db.prepare(`SELECT k, json_extract(body,'$.trackName') AS name FROM predictions WHERE k IN
+        (SELECT MAX(k) FROM predictions WHERE body IS NOT NULL AND ${D8} GROUP BY substr(k, instr(k,'_')))`),
+    ]);
+    const tail = (k: string) => k.slice(k.indexOf('_'));       // 20261226_nar_54 → _nar_54
+    const name = new Map((names.results as { k: string; name: string | null }[]).map((r) => [tail(r.k), r.name]));
+    return reply({ records: (rows.results as { k: string; date: string; mode: string; ts: number }[]).map((r) => {
+      const tc = r.k.slice(r.k.lastIndexOf('_') + 1);
+      return { date: r.date, mode: r.mode, tc, trackName: name.get(tail(r.k)) ?? '', ts: r.ts };
+    }) });
+  }
+
   /* ---- 一覧（全件は数十MBになるので分割して流す） ---- */
   if (action === 'list') {
     const date = q(url, 'date') ?? '';
