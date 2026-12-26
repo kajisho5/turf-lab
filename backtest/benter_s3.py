@@ -3,10 +3,12 @@
 使い方: python backtest/benter_s3.py table オッズ時系列.txt   # 2016〜2022年の表を作る（2023年以降の行は読み飛ばす）
         python backtest/benter_s3.py fit 候補名               # 例: S+G1+G2（benter_f_候補名.npz を使う）
 """
+import concurrent.futures as cf
 import json
 import os
 import sys
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import numpy as np
 
 ARGS = sys.argv[1:]
@@ -113,21 +115,26 @@ def load(name):
     return M
 
 
+def _one(job):
+    Z, rk, rid, day, boot = job
+    F = Fit(Z, rk, rid, day)
+    return F.boot() if boot else (F.solve(), None)
+
+
 def walk(M, cols, boot=False):
     """年ごとに、それより前の年だけで当てて予測する"""
     Z = np.column_stack([M[c] for c in cols])
     yr = M["day"] // 10000
+    jobs = [(Z[yr < Y], M["rk"][yr < Y], M["rid"][yr < Y], M["day"][yr < Y], boot) for Y in YEARS]
+    if boot:
+        with cf.ProcessPoolExecutor(4) as ex:
+            got = list(ex.map(_one, jobs))
+    else:
+        got = [_one(j) for j in jobs]
     p, W = np.full(len(yr), np.nan), {}
-    for Y in YEARS:
-        a, b = yr < Y, yr == Y
-        F = Fit(Z[a], M["rk"][a], M["rid"][a], M["day"][a])
-        if boot:
-            x, B = F.boot()
-            W[Y] = [[round(float(v), 4) for v in (x[j], *np.percentile(B[:, j], [2.5, 97.5]))] for j in range(len(cols))]
-        else:
-            x = F.solve()
-            W[Y] = [round(float(v), 4) for v in x]
-        p[b] = predict(Z[b], x, M["rid"][b])
+    for Y, (x, B) in zip(YEARS, got):
+        W[Y] = [round(float(v), 4) for v in x] if B is None else [[round(float(v), 4) for v in (x[j], *np.percentile(B[:, j], [2.5, 97.5]))] for j in range(len(cols))]
+        p[yr == Y] = predict(Z[yr == Y], x, M["rid"][yr == Y])
     return p, W
 
 
