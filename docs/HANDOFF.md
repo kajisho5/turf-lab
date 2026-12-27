@@ -1,4 +1,4 @@
-# 引き継ぎ: Benter型移行（中央）— 2026-12-27 段階6まで終わり、段階7の前で停止
+# 引き継ぎ: Benter型移行（中央）— 2026-12-27 段階6まで終わり、オッズの動きを足す回は段階5で停止
 
 最初に `AGENTS.md` → `docs/BENTER_PLAN.md`（利用者が確定した計画。変えない）→ `backtest/PREREG_benter_s2b_20261227.md` を読む。
 作業は `benter` から分けたブランチ（今は `benter-s2b`）で行う。main へのマージ・デプロイ・定期実行の変更はしない。
@@ -18,6 +18,8 @@
 | 4 較正（2回目。ln p の2乗を足す補正） | **合格（10等分で9つ、傾き1.017、損失の差 −0.0039［−0.0054〜−0.0024］）** |
 | 5 着順分布 | **合格（λ2≒0.83・λ3≒0.70、複勝圏の10等分は8つ＝線ちょうど）** |
 | 6 買い目（単勝） | **計画の線は合格。ただし回収率 87.7［80.4〜95.4］で、買えば減る。** 理由は `SCORING_AUDIT.md` の末尾 |
+| 動きを足す回: 3・4 | 合格。ただし補正の後では、前の p と差が測れない（−0.0006［−0.0017〜＋0.0006］） |
+| 動きを足す回: 5 | **未達（複勝圏の10等分が7つ、線は8つ）。買い目と「配当の予測」は計算せずに止めた。次の進め方は利用者の判断待ち** |
 | 参考: 1つ抜き・時計指数の数え方・境目4種類の総当たり | 済み。抜いて良くなった種類も、もっと良い組み合わせも無かった。採用には使っていない（`SCORING_AUDIT.md` の「参考の表」） |
 | 7 最終試験（2023年以降） | 未着手。**開ける前に利用者の承認が要る** |
 
@@ -48,6 +50,7 @@
 6. 材料・その2（今の最新）: 元データ `target_all.txt.zst` と `um_opt1.txt.zst` も戻し、
    `python backtest/benter_feats2.py target_all.txt um_opt1.txt s.jsonl.cand.tbl s.jsonl.chokyo.tbl`（6分・メモリ約8GB。2022年までしか読まない）
    → `python backtest/benter_chain2.py select`（約2時間半）→ `confirm` → `python backtest/benter_s3.py fit 朝用 2` → `python backtest/benter_s456.py 朝用`（1回目）→ `python backtest/benter_s456.py 朝用 補正 2`（2回目。30秒）。
+   オッズの動きを足す回は `python backtest/benter_move.py table オッズ時系列.txt.gz` → `run 朝用`（7分）。
    終わった組み合わせは `nardata/grid/` に残り、次からは飛ばす。
 7. 材料の入・切、1つ抜き、総当たりは `python backtest/benter_grid.py`。設計図は `docs/BENTER_MODEL_DESIGN.md`。
 
