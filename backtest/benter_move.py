@@ -2,6 +2,7 @@
 """オッズの動きを足して、合成（段階3）から買い目（段階6）までをやり直す。決まりは PREREG_benter_move_20261227.md。
 使い方: python backtest/benter_move.py table オッズ時系列.txt.gz   # 30分前・5分前のオッズを、10分前の表と同じ並びで残す（2022年まで）
         python backtest/benter_move.py run 候補名                  # 形を選ぶ → 1回だけ判定。結果は benter_move.json
+        python backtest/benter_move.py pay 候補名                  # 勝率は動きなしに戻し、配当の予測だけを足す（決まりは PREREG_benter_pay_20261227.md）。結果は benter_pay.json
 """
 import gzip
 import json
@@ -164,9 +165,41 @@ def picks(M, name_a, b, bent=True):
     return M
 
 
-def main():
+def buying(name, M, t, base, boot, save):
+    """段階6。配当の比の形を選び、前の年の勝ち馬で当て、前回の買い方と並べて判定する"""
+    yr = M["day"] // 10000
+    te = yr >= 2019
+    b, tab = choose_pay(M)
+    save("イの選び方（2017〜2018年の勝ち馬）", tab)
+    ratio, ln, W = pay(M, b)
+    w = winners(M) & te
+    y = np.log(M["ofin"][w] / M["now"][w])
+    e = J.Boot(M["day"][w]).ci((y - ln[w]) ** 2 - y ** 2)
+    good = bool(e[2] < 0)
+    last = picks(market(name), None, None)
+    s60, g0 = B.stage6(last, t, base, boot)
+
+    def six(M, odds, first):
+        s, g = B.stage6(M, t, base, boot, odds, first)
+        q = [100 * (boot.w @ np.bincount(boot.i, x["払戻"] / 100)) / (boot.w @ np.bincount(boot.i, x["点"])) for x in (g, g0)]
+        s["前回の買い方との差"] = [round(float(v), 2) for v in (s["均等買い"]["回収率"][0] - s60["均等買い"]["回収率"][0], *np.percentile(q[0] - q[1], [2.5, 97.5]))]
+        k = g["買"]
+        s["買った馬"] = {"期待値の平均": round(float(100 * (M["p"] * odds)[te][k].mean()), 1), "予測の勝率": round(float(100 * M["p"][te][k].mean()), 2), "実際の勝率": round(float(100 * (t.rk[k] == 1).mean()), 2)}
+        h = k & winners(M)[te]                          # 買って当たった馬の、確定 ÷ 決める時
+        s["買って当たった馬の比"] = {"予測の平均": round(float((odds / M["now"])[te][h].mean()), 3), "実際の平均": round(float((M["ofin"] / M["now"])[te][h].mean()), 3)}
+        lo, hi = s["均等買い"]["回収率"][1:]
+        s["100%との比べ方"] = "100%を超えた" if lo > 100 else "買えば減る" if hi < 100 else "どちらとも言えない"
+        return s
+    s6 = {"配当の比の係数": W, "勝ち馬の ln(確定÷決める時)［実際の平均・予測の平均・比=1の誤差・予測の誤差］": [round(float(v), 4) for v in (y.mean(), ln[w].mean(), (y ** 2).mean(), ((y - ln[w]) ** 2).mean())],
+          "配当の予測の二乗誤差の差（比=1と）": [round(float(v), 5) for v in e], "イ": "採用" if good else "捨てた", "前回の買い方": {k: s60["均等買い"][k] for k in ("購入レース", "点数", "的中", "回収率", "年ごと［点数・回収率］")}}
+    s6 |= six(M, M["now"] * ratio if good else M["now"], 2018 if good else 2017)
+    save("段階6", s6)
+    return s60, six
+
+
+def main(only_pay=False):
     name, res = ARGS[1], {"候補": ARGS[1]}
-    out = os.path.join(HERE, "store", "discovery", "benter_move.json")
+    out = os.path.join(HERE, "store", "discovery", "benter_pay.json" if only_pay else "benter_move.json")
 
     def save(key, val):
         res[key] = val
@@ -181,6 +214,9 @@ def main():
     assert (M["rid"][te] == t.rid).all() and (M["num"][te] == t.num).all()
     s_ = J.seg(t.rid)[0]
     boot, ry = J.Boot(t.day[s_]), t.day[s_] // 10000
+    if only_pay:                                       # p は前に合格したもののまま
+        buying(name, picks(M, None, None), t, R["base"], boot, save)
+        return
 
     def diff(M, a, b):
         e = B.loss(M, a[te], te) - B.loss(M, b[te], te)
@@ -236,28 +272,7 @@ def main():
         print("段階5 未達。止まる")
         return
     # ---- 段階6
-    b, tab = choose_pay(M)
-    save("イの選び方（2017〜2018年の勝ち馬）", tab)
-    ratio, ln, W = pay(M, b)
-    w = winners(M) & te
-    y = np.log(M["ofin"][w] / M["now"][w])
-    e = J.Boot(M["day"][w]).ci((y - ln[w]) ** 2 - y ** 2)
-    good = bool(e[2] < 0)
-    last = picks(market(name), None, None)
-    s60, g0 = B.stage6(last, t, R["base"], boot)
-
-    def six(M, odds, first):
-        s, g = B.stage6(M, t, R["base"], boot, odds, first)
-        q = [100 * (boot.w @ np.bincount(boot.i, x["払戻"] / 100)) / (boot.w @ np.bincount(boot.i, x["点"])) for x in (g, g0)]
-        s["前回の買い方との差"] = [round(float(v), 2) for v in (s["均等買い"]["回収率"][0] - s60["均等買い"]["回収率"][0], *np.percentile(q[0] - q[1], [2.5, 97.5]))]
-        k = g["買"]
-        s["買った馬"] = {"期待値の平均": round(float(100 * (M["p"] * odds)[te][k].mean()), 1), "予測の勝率": round(float(100 * M["p"][te][k].mean()), 2), "実際の勝率": round(float(100 * (t.rk[k] == 1).mean()), 2)}
-        lo, hi = s["均等買い"]["回収率"][1:]
-        s["100%との比べ方"] = "100%を超えた" if lo > 100 else "買えば減る" if hi < 100 else "どちらとも言えない"
-        return s
-    s6 = {"配当の比の係数": W, "配当の予測の二乗誤差の差（比=1と）": [round(float(v), 5) for v in e], "イ": "採用" if good else "捨てた"}
-    s6 |= six(M, M["now"] * ratio if good else M["now"], 2018 if good else 2017)
-    save("段階6", s6)
+    s60, six = buying(name, M, t, R["base"], boot, save)
     # ---- 参考（合否にも採用にも使わない）
     ref = {"前回": {k: s60["均等買い"][k] for k in ("点数", "回収率", "年ごと［点数・回収率］")}}
     for k, x, first in (("アだけ", picks(market(name), a, None), 2017), ("イだけ", picks(market(name), None, "選ぶ"), 2018)):
@@ -272,4 +287,4 @@ def main():
 
 
 if __name__ == "__main__":
-    table(ARGS[1]) if ARGS[0] == "table" else main()
+    table(ARGS[1]) if ARGS[0] == "table" else main(ARGS[0] == "pay")

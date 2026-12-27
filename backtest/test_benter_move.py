@@ -38,7 +38,7 @@ def later():
         o = np.lexsort((g.random(len(r)), r))                  # 着順をレース内で並べ替える
         X["rk"][k] = X["rk"][o][k]
         for a in (None, *V.MOVE):
-            for b in (*V.PAY,) if a == "a2" else (None,):      # 比の計算は合成の形によらないので、1つの形で全部見る
+            for b in (*V.PAY,) if a in (None, "a2") else (None,):      # 比の計算は合成の形によらないので、1つの形で全部見る
                 P, Q = V.picks(M, a, b), V.picks(X, a, b)
                 assert all(same(P[c], Q[c], (yr >= 2018) & (yr <= 2021)) for c in ("p", "use")), (now, a, b, "先の値を見ている")
                 assert not same(P["p"], Q["p"], yr == 2022), "試験になっていない（2021年の着順は2022年の係数に効くはず）"
@@ -46,8 +46,8 @@ def later():
         X = {a: v.copy() for a, v in M.items()}
         X["ofin"][k], X["rk"][k] = g.permutation(X["ofin"][k]), X["rk"][o][k]
         assert V.choose_move(M) == V.choose_move(X), "形を選ぶ時に 2019年以降を見ている"
-        a = V.choose_move(M)[0]
-        assert V.choose_pay(V.picks(M, a, None)) == V.choose_pay(V.picks(X, a, None)), "形を選ぶ時に 2019年以降を見ている"
+        for a in (None, V.choose_move(M)[0]):
+            assert V.choose_pay(V.picks(M, a, None)) == V.choose_pay(V.picks(X, a, None)), "形を選ぶ時に 2019年以降を見ている"
     print("決めた後の値は使っていない: 合格")
 
 
