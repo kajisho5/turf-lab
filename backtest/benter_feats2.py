@@ -19,11 +19,11 @@ sys.path.insert(0, HERE)
 import jra_pack                                                                 # noqa: E402
 import jra_zst                                                                  # noqa: E402
 from benter_feats import surf                                                   # noqa: E402
+from benter_span import END, WORK                                              # noqa: E402
 from build_jra_cand import MIN_BASE, S_3F, S_TIME, med, t_run                   # noqa: E402
 from build_jra_dataset import (R_DIRT_BABA, R_DIST, R_SIBA_BABA, R_TRACK, S_ABN, S_KETTO,   # noqa: E402
                                S_KEY, S_UMA, S_WD, S_WK, S_WT, num)
 
-WORK = os.path.join(HERE, "nardata")
 COLS = {
     "H": ["h_s", "h_ss", "h_sd", "h_sn", "h_b", "h_bs", "h_bd", "h_m", "h_mn", "h_age", "h_mon"],
     "J": ["j_t", "j_w", "j_c", "j_d", "j_up", "j_n", "j_hn", "j_h", "j_tr", "j_mi"],
@@ -113,7 +113,7 @@ def read(raw, um):
     RA, SE, PED = {}, collections.defaultdict(list), {}
     with jra_zst.open_bin(raw) as f:
         for x in f:
-            if x[11:15] > b"2022":                                   # 2023年以降は読まない
+            if x[11:15] > END.encode():                              # ふつうは2023年以降を読まない
                 continue
             k = bytes(x[S_KEY])
             if x[:2] == b"RA":
@@ -140,13 +140,13 @@ def read(raw, um):
 
 
 def side(path):
-    """jra_pack.py の表 → {(レース, 馬番): 値}。2022年まで"""
+    """jra_pack.py の表 → {(レース, 馬番): 値}。END の年まで"""
     import json
     out = {}
     if path:
         for line in jra_pack.Table(path).lines():
             rid, hs = json.loads(line)
-            if str(rid)[:4] <= "2022":
+            if str(rid)[:4] <= END and str(rid).isdigit():          # 海外のレースは番号に英字が入る
                 for u, v in hs.items():
                     out[int(rid), int(u)] = v
     return out

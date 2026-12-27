@@ -17,8 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import benter_judge as J   # noqa: E402
 import benter_s0 as S0     # noqa: E402
+from benter_span import END, WORK   # noqa: E402
 
-WORK = os.path.join(HERE, "nardata")
 P = {"learning_rate": 0.05, "num_leaves": 31, "min_data_in_leaf": 100, "feature_fraction": 0.8, "bagging_fraction": 0.8, "bagging_freq": 1,
      "lambda_l2": 5, "verbose": -1, "num_threads": 2, "force_row_wise": True, "deterministic": True, "metric": "None"}
 
@@ -27,7 +27,8 @@ def table():
     """31列の表。初回だけ作って手元に置く"""
     path = os.path.join(WORK, "benter_x.npz")
     if not os.path.exists(path):
-        R = [r for r in S0.races("jra", "20050101", "20221231")]
+        # 2023年からは、中央のレース（払戻の記録がある）だけ。混ざっている地方・海外のレースは入れない
+        R = [r for r in S0.races("jra", "20050101", END + "1231") if r["d"] <= "20221231" or r["has"]]
         np.savez(path, X=np.vstack([r["X"] for r in R]).astype(np.float32), n=np.array([len(r["rk"]) for r in R]), rk=np.concatenate([r["rk"] for r in R]),
                  day=np.array([int(r["d"]) for r in R]), rid=np.array([int(r["rid"]) for r in R]), num=np.array([int(u) for r in R for u in r["n"]]))
     return np.load(path)
