@@ -30,11 +30,12 @@
 ### いま進めていること（12/27 午後）
 1. **買わずに記録する**（利用者の選択）: 決まり `backtest/PREREG_benter_record_20261227.md`、予想 `backtest/benter_live.py`、記録 `backtest/benter_record.py`。作業ブランチに置いただけで、動かしていない。動かすには main・定期実行・パソコンの変更が要る（`docs/JRA_RECORD_PLAN.md`）。**利用者に聞いてから。**
 2. **4つのAIを、2026-07-13〜12-27 で1回だけ並べる**（利用者の承認済み）: いまのAI・朝のAI・A（2025年〜だけで学習）・B（2013年〜全部で学習）。決まり `backtest/PREREG_benter_five_20261227.md`、計算 `backtest/benter_five.py`（build → check → open）。**11-16 からのデータが無いので、そろうまで open しない。** 11-15 までだけで開けない。
-   - パソコンで取るもの: `python backtest/collect_daily.py --days 45 --months 0` と馬マスタ（`jvlink_dump.ps1 -DataSpec DIFN -Kinds UM`。`-Option 1` で取る。`jra_daily.py` は 4 を使っているが、4 は rc=-2 で失敗した記録がある）。`jvlink_dump.ps1` はこのリポに入っておらず、パソコンにだけある。12/26・27 の成績が出る 12/28 の夕方より後に1回。`python backtest/r2_sync.py put …` で倉庫へ送れば、ここから読める。
+   - パソコンで取るもの: `python backtest/collect_daily.py --days 50 --months 0` と馬マスタ（`jvlink_dump.ps1 -DataSpec DIFN -Kinds UM`。`-Option 1` で取る。`jra_daily.py` は 4 を使っているが、4 は rc=-2 で失敗した記録がある）。`jvlink_dump.ps1` はこのリポに入っておらず、パソコンにだけある。12/26・27 の成績が出る 12/28 の夕方より後に1回。`python backtest/r2_sync.py put …` で倉庫へ送れば、ここから読める。
    - A・B の木は `keiba-benter/data/final/`（公開リポには無い。sha256 は `store/discovery/benter_s2d.json`）。
 3. 騎手の材料3つ（枠の得意・人気薄・ここ1か月）は差なし。騎手を足したAIは作らない。
 4. 2024〜2025年だけで学習したAIは、朝のAIより悪かった（2026-01-01〜07-12・1,866R・参考）。2025年までの全部の年で学習しても、朝のAIと差は言えない。`backtest/PREREG_benter_years_20261227.md`・`docs/SCORING_AUDIT.md` の末尾。
 5. パソコンでのデータ取得は、利用者の都合で待ち（12/27 夕方「制限で何もできないからね」）。
+6. 「AIの想定オッズの1.5倍以上つく、10倍未満の馬」の単勝買い（地方AIの記事の買い方を中央で。12/28・参考・1回だけ）: 朝のAIで 1,630点・83.8［73.3〜94.7］、買えば減る。1.5倍・10倍の線を動かして同じ期間で試し直さない。`backtest/PREREG_benter_sweet_20261228.md`・`docs/SCORING_AUDIT.md` の末尾。
 
 1回目までの結果（2019〜2022年・13,294R。勝ち馬の対数損失、小さいほど良い。差は1つ前との差と95%区間）
 
