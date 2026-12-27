@@ -33,6 +33,8 @@
    - パソコンで取るもの: `python backtest/collect_daily.py --days 45 --months 0` と馬マスタ（`jvlink_dump.ps1 -DataSpec DIFN -Kinds UM`。`-Option 1` で取る。`jra_daily.py` は 4 を使っているが、4 は rc=-2 で失敗した記録がある）。`jvlink_dump.ps1` はこのリポに入っておらず、パソコンにだけある。12/26・27 の成績が出る 12/28 の夕方より後に1回。`python backtest/r2_sync.py put …` で倉庫へ送れば、ここから読める。
    - A・B の木は `keiba-benter/data/final/`（公開リポには無い。sha256 は `store/discovery/benter_s2d.json`）。
 3. 騎手の材料3つ（枠の得意・人気薄・ここ1か月）は差なし。騎手を足したAIは作らない。
+4. 2024〜2025年だけで学習したAIは、朝のAIより悪かった（2026-01-01〜07-12・1,866R・参考）。2025年までの全部の年で学習しても、朝のAIと差は言えない。`backtest/PREREG_benter_years_20261227.md`・`docs/SCORING_AUDIT.md` の末尾。
+5. パソコンでのデータ取得は、利用者の都合で待ち（12/27 夕方「制限で何もできないからね」）。
 
 1回目までの結果（2019〜2022年・13,294R。勝ち馬の対数損失、小さいほど良い。差は1つ前との差と95%区間）
 
