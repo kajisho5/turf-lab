@@ -40,7 +40,7 @@ def simple(D, raw, late):
             if x[:2] == b"RA":
                 ra[x[R_KEY]] = (num(x[R_DIST]), x[R_TRACK].decode("ascii", "replace")[:1], num(x[R_SIBA_BABA]), num(x[R_DIRT_BABA]))
             elif x[:2] == b"SE":
-                se[x[S_KEY]].append((num(x[S_UMA]), bytes(x[S_KETTO]), finish(x), bytes(x[S_JK]).strip(), bytes(x[S_TR]).strip(), t_run(x[S_TIME]), num(x[S_FIN])))
+                se[x[S_KEY]].append((num(x[S_UMA]), bytes(x[S_KETTO]), finish(x), bytes(x[S_JK]).strip(), bytes(x[S_TR]).strip(), t_run(x[S_TIME]), num(x[S_FIN]), x[331:332] in (b"4", b"5")))
     J, T = collections.defaultdict(lambda: [0, 0]), collections.defaultdict(lambda: [0, 0])
     kf_, kc_, best = collections.defaultdict(list), collections.defaultdict(list), {}
     days = collections.defaultdict(list)
@@ -86,7 +86,7 @@ def simple(D, raw, late):
                 return med(bl) if len(bl) >= MIN_BASE else None
             if run:                                                  # 朝は馬場状態が分からない: 全部の馬場の基準（btf）か、良の基準（btf良）
                 b1, b2 = (med(kc_[kc]) if len(kc_.get(kc, ())) >= MIN_BASE else None, pick(kc + (1,))) if late else (pick(kf),) * 2
-            for u, h, fin, jk, t_, tm, _ in live:
+            for u, h, fin, jk, t_, tm, _, _ in [x for x in se[k] if x[2] or x[7]]:      # 競走中止・失格の馬の材料も作る（実績には足さない）
                 i = pos.get((rid, u))
                 if i is not None:
                     for c, t, nm in (("jkr", J, jk), ("trr", T, t_)):
@@ -98,13 +98,13 @@ def simple(D, raw, late):
                         for c, x in (("btf", b1), ("btf良", b2)):
                             if x:
                                 F[c][i] = round((x - b) / (dist / 200), 3)
-                if late:
+                if late and fin:
                     done[0].append((jk, t_, fin <= 3))
             if not late:
                 for x in live:
                     add((x[3], x[4], x[2] <= 3))
             if run:
-                for u, h, fin, jk, t_, tm, f1 in live:
+                for u, h, fin, jk, t_, tm, f1, _ in live:
                     if tm and (best.get((h,) + kc) is None or tm < best[(h,) + kc]):
                         best[(h,) + kc] = tm
                     if f1 == 1 and tm:

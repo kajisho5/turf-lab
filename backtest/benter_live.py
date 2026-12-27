@@ -262,6 +262,7 @@ def main():
     ap.add_argument("--work")
     ap.add_argument("--replay", action="store_true")
     a = ap.parse_args()
+    os.environ["BENTER_END"] = max("2022", a.day[:4])             # 元データを何年まで読むか（benter_span.py）
     with tempfile.TemporaryDirectory(dir=a.work) as w:
         C, X31, order, last, noped = rows(a.day, a.hist, a.new, a.um, w, a.replay)
     import numpy as np
