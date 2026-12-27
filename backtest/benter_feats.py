@@ -14,8 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import jra_zst                                                       # noqa: E402
 from build_jra_dataset import S_KETTO, S_KEY, S_UMA, finish, num     # noqa: E402
+from benter_span import END, WORK                                    # noqa: E402
 
-WORK = os.path.join(HERE, "nardata")
 G1 = ["lv", "lv1", "dlv", "lvx", "mg1", "mgb", "mga", "la1", "lab"]
 G2 = ["sf", "sch", "sr", "sn", "sx", "kin", "kchg"]
 G3 = ["sf1", "sfb", "sfa", "af1", "afb", "afa", "btf"]
@@ -59,7 +59,7 @@ def main():
     for p in sys.argv[3:]:
         with jra_zst.open_bin(p) as f:
             for x in f:
-                if not b"2000" <= x[11:15] <= b"2022" or x[:2] not in (b"RA", b"SE"):
+                if not b"2000" <= x[11:15] <= END.encode() or x[:2] not in (b"RA", b"SE"):
                     continue
                 k = bytes(x[S_KEY])
                 if x[:2] == b"RA":
