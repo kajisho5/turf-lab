@@ -15,6 +15,7 @@
 | 2 の材料・その2（血統・騎手・レート・展開・適性・過去走・馬主など） | **合格。25種類207項目から17種類124列を選んだ。損失 2.0513、◎の単80.4・複84.3・3着内60.7** |
 | 3 オッズとの合成（2回目） | **合格（−0.0074［−0.0099〜−0.0048］）** |
 | 4 較正 | **未達。大本命と人気薄を高く見すぎ、その間を低く見ている（10等分で入ったのは2つ、線は8つ）。次の進め方は利用者の判断待ち** |
+| 参考: 1つ抜き・時計指数の数え方・境目4種類の総当たり | 済み。抜いて良くなった種類も、もっと良い組み合わせも無かった。採用には使っていない（`SCORING_AUDIT.md` の末尾） |
 | 5〜6 | 未着手（決まりと計算は用意済み: `PREREG_benter_s456_20261227.md`・`benter_s456.py`） |
 | 7 最終試験（2023年以降） | 未着手。**開ける前に利用者の承認が要る** |
 
@@ -46,7 +47,7 @@
    `python backtest/benter_feats2.py target_all.txt um_opt1.txt s.jsonl.cand.tbl s.jsonl.chokyo.tbl`（6分・メモリ約8GB。2022年までしか読まない）
    → `python backtest/benter_chain2.py select`（約2時間半）→ `confirm` → `python backtest/benter_s3.py fit 朝用 2` → `python backtest/benter_s456.py 朝用`。
    終わった組み合わせは `nardata/grid/` に残り、次からは飛ばす。
-7. 材料の入・切、1つ抜き、総当たりは `python backtest/benter_grid.py`。図面は `docs/BENTER_MODEL_DESIGN.md`。
+7. 材料の入・切、1つ抜き、総当たりは `python backtest/benter_grid.py`。設計図は `docs/BENTER_MODEL_DESIGN.md`。
 
 ## 決まったことと理由
 
