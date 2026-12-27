@@ -158,7 +158,8 @@ def czone(c):
     return (0 if z is None else 1 if z < 0 else 2 if z < .8 else 3) * 3 + (0 if c["cnt"] <= 2 else 1 if c["cnt"] <= 4 else 2)
 
 
-def build(D, raw, um, cand=None, chk=None):
+def build(D, raw, um, cand=None, chk=None, late=False):
+    """late=True は、朝の予想と同じ条件: 確定した成績は開催の翌日（月曜など）に届くので、日曜の朝には土曜の結果がまだ無い"""
     pos = {(r, u): i for i, (r, u) in enumerate(zip(np.repeat(D["rid"], D["n"]).tolist(), D["num"].tolist()))}
     names = [c for g in "HJTRKACPXOVW" for c in COLS[g]]
     F = {c: np.full(len(pos), np.nan, np.float32) for c in names}
@@ -177,8 +178,92 @@ def build(D, raw, um, cand=None, chk=None):
     by_day = collections.defaultdict(list)
     for k in SE:
         by_day[k[:8]].append(k)
+    def settle(day, done):
+        """その日の結果を足す（この日のレースの材料には入らない）"""
+        for rid, rows, jyo, sf, dist, track, going, lap, bd, flat, e0, es in done:
+            n = len(rows)
+            rank = [min(r[2], 90) for r in rows]
+            sc = [(sum(y > x for y in rank) + .5 * (sum(y == x for y in rank) - 1)) / max(n - 1, 1) for x in rank]
+            run = sf in (0, 1) and bool(dist)
+            base = lp = None
+            if run:
+                kf, kc = (jyo, dist, track[:1], going), (jyo, dist, track[:1])
+                bl = base_f[kf] if len(base_f[kf]) >= MIN_BASE else base_c[kc]
+                base = med(bl) if len(bl) >= MIN_BASE else None
+                if lap is not None:
+                    pc = pace_c[kc]
+                    lp = lap - pc[1] / pc[0] if pc[0] >= MIN_BASE else None
+            win = min((r[9] for r in rows if r[2] == 1 and r[9]), default=None)
+            f3 = [r[10] for r in rows if r[10]]
+            f3m = sum(f3) / len(f3) if f3 else None
+            for m, (r, s) in enumerate(zip(rows, sc)):
+                u, h, fin, j, t, aff, mi, wk, c1, tm, a3, pz, blk, wt, wd, c4, ow, kin = r
+                q = {"day": day, "dist": dist, "sf": sf, "fin": fin, "c1": c1, "fc": c1 / n if c1 else None, "rk": 1 - s, "pf": None, "op": None,
+                     "s": (base - tm) / (dist / 200) if base and tm else None, "a": f3m - a3 if f3m and a3 else None, "pz": pz, "wt": wt, "lap": lp,
+                     "gain": c1 / n - (1 - s) if c1 else None}
+                if flat:
+                    for tag, E in ((9, e0), (sf, es)):
+                        me = E[m]
+                        ex = sum(1 / (1 + 10 ** ((x[0] - me[0]) / 400)) for i, x in enumerate(E) if i != m) / (n - 1)
+                        elo[(h, tag)] = (me[0] + (100 / (1 + me[1] / 5) + 20) * (s - ex), me[1] + 1)
+                        if tag == 9:
+                            q["pf"], q["op"] = s - ex, (sum(x[0] for x in E) - me[0]) / (n - 1)
+                    for key in ((h, jyo, sf), (h, sf, bd), (h, "t", turn(track))):
+                        c = cond[key]
+                        c[0], c[1] = c[0] + 1, c[1] + q["pf"]
+                    a, b = fin <= 3, fin == 1
+                    sire.add("all", day, a, b)
+                    p = PED.get(h)
+                    if p:
+                        for key in (("s", p[0]), ("s", p[0], sf), ("s", p[0], sf, bd), ("b", p[2]), ("b", p[2], sf), ("b", p[2], sf, bd), ("m", p[1]), ("own", h)):
+                            sire.add(key, day, a, b)
+                    for key in (j, (j, jyo, sf), (j, sf, bd), (j, h), (j, t, "t")):
+                        jk.add(key, day, a, b)
+                    rc = rest_class(day - hist[h][-1]["day"] if hist[h] else None)
+                    for key in (t, (t, jyo, sf), (t, sf, bd), (t, "r", rc)):
+                        tr_.add(key, day, a, b)
+                    hold.add(("w", ow), day, a, b)
+                    if p:
+                        hold.add(("b", p[4]), day, a, b)
+                        hold.add(("b", p[4], sf), day, a, b)
+                    c = chk.get((rid, u))
+                    if c:
+                        good.add((t, "形", czone(c)), day, a)
+                        for x in ("hz", "hl", "cnt", "gap"):
+                            if c.get(x) is not None:
+                                e = train[h][x]
+                                e[0], e[1] = e[0] + 1, e[1] + c[x]
+                        if a:
+                            for x in ("cz", "cnt"):
+                                if c.get(x) is not None:
+                                    good.add((t, x), day, c[x])
+                    gate.add((jyo, sf, bd, wk), day, s)
+                    if c1 and c1 / n <= .3:
+                        gate.add(("前", jyo, dist, track), day, s)
+                if run and fin == 1 and tm:
+                    bisect.insort(base_f[kf], tm)
+                    bisect.insort(base_c[kc], tm)
+                hist[h].append(q)
+                if run:
+                    mg = min(max(tm - win, 0), 5) if tm and win else None
+                    for x, v in (("k", 1 - s), ("m", mg), ("s", q["s"]), ("u", c4 / n - (1 - s) if c4 else None)):
+                        past.add((h, x), v)
+                        for c, key in (("d", dist), ("j", jyo), ("s", sf)):
+                            past.add((h, x, c, key), v)
+                prize[h] += pz
+                lastj[h], lastt[h] = j, t
+                if blk:
+                    blk_used.add(h)
+            if run and lap is not None:
+                pc[0], pc[1] = pc[0] + 1, pc[1] + lap
+
+    wait = []                                                        # 走り終えて、まだ足していない日
     for d8 in sorted(by_day):
         day = datetime.date(int(d8[:4]), int(d8[4:6]), int(d8[6:8])).toordinal()
+        if wait and day - wait[-1][0] >= 3:                          # late: 土日・連休の結果は、続きの開催が終わってから足す
+            for x in wait:
+                settle(*x)
+            wait = []
         done = []
         for k in sorted(by_day[d8]):
             sf, dist, track, going, lap, sky, hc, fe, cs = RA.get(k, (NAN, None, "", None, None, None, None, None, None))
@@ -331,83 +416,9 @@ def build(D, raw, um, cand=None, chk=None):
                         if x is not None:
                             F[c][i] = x
             done.append((rid, rows, jyo, sf, dist, track, going, lap, bd, flat, e0 if flat else None, es if flat else None))
-        # ここから、その日の結果を足す（この日のレースの材料には入らない）
-        for rid, rows, jyo, sf, dist, track, going, lap, bd, flat, e0, es in done:
-            n = len(rows)
-            rank = [min(r[2], 90) for r in rows]
-            sc = [(sum(y > x for y in rank) + .5 * (sum(y == x for y in rank) - 1)) / max(n - 1, 1) for x in rank]
-            run = sf in (0, 1) and bool(dist)
-            base = lp = None
-            if run:
-                kf, kc = (jyo, dist, track[:1], going), (jyo, dist, track[:1])
-                bl = base_f[kf] if len(base_f[kf]) >= MIN_BASE else base_c[kc]
-                base = med(bl) if len(bl) >= MIN_BASE else None
-                if lap is not None:
-                    pc = pace_c[kc]
-                    lp = lap - pc[1] / pc[0] if pc[0] >= MIN_BASE else None
-            win = min((r[9] for r in rows if r[2] == 1 and r[9]), default=None)
-            f3 = [r[10] for r in rows if r[10]]
-            f3m = sum(f3) / len(f3) if f3 else None
-            for m, (r, s) in enumerate(zip(rows, sc)):
-                u, h, fin, j, t, aff, mi, wk, c1, tm, a3, pz, blk, wt, wd, c4, ow, kin = r
-                q = {"day": day, "dist": dist, "sf": sf, "fin": fin, "c1": c1, "fc": c1 / n if c1 else None, "rk": 1 - s, "pf": None, "op": None,
-                     "s": (base - tm) / (dist / 200) if base and tm else None, "a": f3m - a3 if f3m and a3 else None, "pz": pz, "wt": wt, "lap": lp,
-                     "gain": c1 / n - (1 - s) if c1 else None}
-                if flat:
-                    for tag, E in ((9, e0), (sf, es)):
-                        me = E[m]
-                        ex = sum(1 / (1 + 10 ** ((x[0] - me[0]) / 400)) for i, x in enumerate(E) if i != m) / (n - 1)
-                        elo[(h, tag)] = (me[0] + (100 / (1 + me[1] / 5) + 20) * (s - ex), me[1] + 1)
-                        if tag == 9:
-                            q["pf"], q["op"] = s - ex, (sum(x[0] for x in E) - me[0]) / (n - 1)
-                    for key in ((h, jyo, sf), (h, sf, bd), (h, "t", turn(track))):
-                        c = cond[key]
-                        c[0], c[1] = c[0] + 1, c[1] + q["pf"]
-                    a, b = fin <= 3, fin == 1
-                    sire.add("all", day, a, b)
-                    p = PED.get(h)
-                    if p:
-                        for key in (("s", p[0]), ("s", p[0], sf), ("s", p[0], sf, bd), ("b", p[2]), ("b", p[2], sf), ("b", p[2], sf, bd), ("m", p[1]), ("own", h)):
-                            sire.add(key, day, a, b)
-                    for key in (j, (j, jyo, sf), (j, sf, bd), (j, h), (j, t, "t")):
-                        jk.add(key, day, a, b)
-                    rc = rest_class(day - hist[h][-1]["day"] if hist[h] else None)
-                    for key in (t, (t, jyo, sf), (t, sf, bd), (t, "r", rc)):
-                        tr_.add(key, day, a, b)
-                    hold.add(("w", ow), day, a, b)
-                    if p:
-                        hold.add(("b", p[4]), day, a, b)
-                        hold.add(("b", p[4], sf), day, a, b)
-                    c = chk.get((rid, u))
-                    if c:
-                        good.add((t, "形", czone(c)), day, a)
-                        for x in ("hz", "hl", "cnt", "gap"):
-                            if c.get(x) is not None:
-                                e = train[h][x]
-                                e[0], e[1] = e[0] + 1, e[1] + c[x]
-                        if a:
-                            for x in ("cz", "cnt"):
-                                if c.get(x) is not None:
-                                    good.add((t, x), day, c[x])
-                    gate.add((jyo, sf, bd, wk), day, s)
-                    if c1 and c1 / n <= .3:
-                        gate.add(("前", jyo, dist, track), day, s)
-                if run and fin == 1 and tm:
-                    bisect.insort(base_f[kf], tm)
-                    bisect.insort(base_c[kc], tm)
-                hist[h].append(q)
-                if run:
-                    mg = min(max(tm - win, 0), 5) if tm and win else None
-                    for x, v in (("k", 1 - s), ("m", mg), ("s", q["s"]), ("u", c4 / n - (1 - s) if c4 else None)):
-                        past.add((h, x), v)
-                        for c, key in (("d", dist), ("j", jyo), ("s", sf)):
-                            past.add((h, x, c, key), v)
-                prize[h] += pz
-                lastj[h], lastt[h] = j, t
-                if blk:
-                    blk_used.add(h)
-            if run and lap is not None:
-                pc[0], pc[1] = pc[0] + 1, pc[1] + lap
+        wait.append((day, done))
+        if not late:
+            settle(*wait.pop())
     return F
 
 

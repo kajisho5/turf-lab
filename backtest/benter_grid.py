@@ -85,6 +85,8 @@ def load():
     T["f"], T["g"] = (np.load(os.path.join(WORK, p)) for p in ("benter_feats.npz", "benter_feats2.npz"))
     p = os.path.join(WORK, "benter_feats3.npz")                       # 参考に測る列（無くてもよい）
     T["f3"] = np.load(p) if os.path.exists(p) else {}
+    p = os.path.join(WORK, "benter_feats4.npz")                       # 騎手の材料（PREREG_benter_s2d_20261227.md）
+    T["f4"] = np.load(p) if os.path.exists(p) else {}
     T["memo"] = {}
 
 
