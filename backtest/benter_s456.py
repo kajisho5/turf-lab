@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Benter型移行 段階4（較正）・5（着順分布）・6（買い目）。決まりは PREREG_benter_s456_20261227.md。
-使い方: python backtest/benter_s456.py 候補名     # benter_s3.py と同じ名前。前の段階が合格した時だけ次へ進む
+使い方: python backtest/benter_s456.py 候補名           # benter_s3.py と同じ名前。前の段階が合格した時だけ次へ進む
+        python backtest/benter_s456.py 候補名 補正 印   # 勝率の高さで変える較正を足す（決まりは PREREG_benter_s4b_20261227.md）。結果は benter_s456_印.json
 """
 import json
 import os
@@ -20,6 +21,14 @@ import benter_s3 as S3     # noqa: E402
 WORK = S2.WORK
 ALL = (2017, 2018, 2019, 2020, 2021, 2022)
 GRID = (1.00, 1.05, 1.10, 1.20)
+KNOT = np.log([0.02, 0.15])
+# 勝率の高さで変える較正の形。x = ln p、m = ln 頭数 → 特徴の列（係数の少ない順ではなく、決まりに書いた順）
+FORMS = {
+    "A": lambda x, m: (x, x ** 2),
+    "B": lambda x, m: (x, x ** 2, x ** 3),
+    "C": lambda x, m: (x, np.maximum(0, x - KNOT[0]), np.maximum(0, x - KNOT[1])),
+    "D": lambda x, m: (x, (x + m) ** 2),
+}
 
 
 def norm(z, rid):
@@ -37,6 +46,40 @@ def walk(M, make, years, first):
         W[Y] = [round(float(v), 4) for v in x]
         p[b] = S3.predict(make(b), x, M["rid"][b])
     return p, W
+
+
+def rising(form, w):
+    """p が大きいほど z も大きいか（0.02%〜95%、5〜18頭）"""
+    x = np.log(np.geomspace(0.0002, 0.95, 2000))
+    return all((np.diff(np.column_stack(FORMS[form](x, np.log(n))) @ w) > 0).all() for n in range(5, 19))
+
+
+def loss(M, p, k):
+    """行 k の、レースごとの −ln p(勝ち馬)。p は k の行だけの配列。同着は平均"""
+    F = S3.Fit(np.log(p)[:, None], M["rk"][k], M["rid"][k], M["day"][k])
+    return -np.add.reduceat(F.y * np.log(p), F.st)
+
+
+def choose(M, p, n):
+    """2017年と2018年の片方で当て、もう片方で採点して、形を1つ選ぶ。2019年以降は見ない"""
+    yr = M["day"] // 10000
+    got = {}
+    for f, make in FORMS.items():
+        L, ok, W = [], True, {}
+        for a, b in ((2017, 2018), (2018, 2017)):
+            Z = {y: np.column_stack(make(np.log(p[yr == y]), np.log(n[yr == y]))) for y in (a, b)}
+            w = S3.Fit(Z[a], M["rk"][yr == a], M["rid"][yr == a], M["day"][yr == a]).solve()
+            W[a], ok = [round(float(v), 4) for v in w], ok and rising(f, w)
+            L.append(loss(M, S3.predict(Z[b], w, M["rid"][yr == b]), yr == b))
+        got[f] = {"損失": float(np.concatenate(L).mean()), "係数": W, "上下が逆にならない": ok, "列": len(W[2017])}
+    base = float(np.concatenate([loss(M, p[yr == y], yr == y) for y in (2018, 2017)]).mean())
+    ok = [f for f in FORMS if got[f]["上下が逆にならない"]]
+    best = min(got[f]["損失"] for f in ok)
+    pick = min((f for f in ok if got[f]["損失"] < best + 1e-4), key=lambda f: got[f]["列"])      # 同じ列数なら先に書いた方
+    for v in got.values():
+        v["補正なしとの差"] = round(v["損失"] - base, 5)
+        v["損失"] = round(v["損失"], 5)
+    return pick, {"補正なし": round(base, 5), **got, "選んだ形": pick}
 
 
 def payouts(M):
@@ -95,7 +138,8 @@ def drawdown(x):
 def main():
     name = ARGS[0]
     res = {"候補": name}
-    out = os.path.join(HERE, "store", "discovery", "benter_s456.json")
+    fix = ARGS[1] == "補正" if len(ARGS) > 1 else False
+    out = os.path.join(HERE, "store", "discovery", f"benter_s456{'_' + ARGS[2] if fix else ''}.json")
 
     def save():
         with open(out, "w", encoding="utf-8") as f:
@@ -147,6 +191,17 @@ def main():
         s4[nm] = {"係数": W, "差": d, "判定": "採用" if ok else "差なし" if d[1] <= 0 else "不採用"}
         if ok:
             cur, kept = np.where(yr == 2017, cur, q), kept + [nm]
+    if fix:
+        f, s4["補正の選び方（2017〜2018年）"] = choose(M, np.where(use, cur, 1), n)
+        lp = np.where(use, np.log(np.where(use, cur, 1)), 0)
+        q, W = walk(M, lambda k: np.column_stack(FORMS[f](lp[k], np.log(n[k]))), ALL[1:], 2017)
+        q = np.where(yr == 2017, cur, q)
+        d = versus(q, cur)
+        ok = d[2] < 0 and all(rising(f, w) for w in W.values())
+        s4["補正 " + f] = {"係数": W, "差": d, "判定": "採用" if ok else "差なし" if d[1] <= 0 else "不採用"}
+        s4["補正なしの10等分"] = deciles(cur[te], (M["rk"][te] == 1).astype(float), M["day"][te])
+        if ok:
+            cur, kept = q, kept + ["補正 " + f]
     M["p"] = cur
     T = {k: M[k][te] for k in ("rid", "day", "rk", "num", "p", "o10")}
     Fi = S3.Fit(np.log(T["p"])[:, None], T["rk"], T["rid"], T["day"])
