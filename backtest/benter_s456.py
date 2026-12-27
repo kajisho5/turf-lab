@@ -135,6 +135,110 @@ def drawdown(x):
     return float((np.maximum.accumulate(x) - x).max())
 
 
+def stage5(M):
+    """着順分布。M["p"] は 2017年から入っていること"""
+    yr = M["day"] // 10000
+    use, te = yr >= 2017, yr >= 2019
+    st, r = J.seg(M["rid"])
+    n = np.diff(np.r_[st, len(r)])[r]
+    s5 = {}
+    lam, single = {}, {}
+    cnt = {j: np.add.reduceat((M["rk"] == j).astype(int), st) for j in (1, 2, 3)}
+    for j in (2, 3):
+        clean = np.all([cnt[i] == 1 for i in range(1, j + 1)], axis=0)
+        single[j] = clean
+        k = use & clean[r] & (M["rk"] >= j)
+        S = {a: M[a][k] for a in ("rid", "day")} | {"rk": np.where(M["rk"][k] == j, 1, 9)}
+        l_ = np.log(M["p"][k])[:, None]
+        q, W = walk(S, lambda m: l_[m], ALL[1:], 2017)
+        one = norm(l_[:, 0], S["rid"])
+        v = S["day"] // 10000 >= 2019
+        s_ = J.seg(S["rid"][v])[0]
+        y = S["rk"][v] == 1
+        L = [-np.add.reduceat(np.where(y, np.log(a[v]), 0), s_) for a in (q, one)]
+        ci = J.Boot(S["day"][v][s_]).ci(L[0] - L[1])
+        ok = ci[2] < 0
+        lam[j] = {Y: (W[Y][0] if ok else 1.0) for Y in ALL[1:]}
+        s5[f"{j}着"] = {"λ": W, "レース": len(s_), "同着で外した": int((~clean & (yr[st] >= 2019)).sum()), "損失 λ=1": round(float(L[1].mean()), 4),
+                       "差": [round(a, 5) for a in ci], "判定": "採用" if ok else "λ=1 に固定"}
+    top = np.zeros(len(r))
+    worst = 0.0
+    for i in np.flatnonzero(yr[st] >= 2019):
+        v = slice(st[i], st[i] + n[st[i]])
+        p, m, Y = M["p"][v], n[st[i]], int(yr[st[i]])
+        a, b = p ** lam[2][Y], p ** lam[3][Y]
+        P2 = p[:, None] * a[None, :] / (a.sum() - a)[:, None]
+        np.fill_diagonal(P2, 0)
+        rest = b.sum() - b[:, None] - b[None, :]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            P3 = (P2 / rest)[:, :, None] * b[None, None, :]
+        ix = np.arange(m)
+        P3[ix, ix, :] = 0
+        P3[ix, :, ix] = 0
+        P3[:, ix, ix] = 0
+        worst = max(worst, abs(P3.sum() - 1))
+        top[v] = p + P2.sum(0) + (P3.sum((0, 1)) if m >= 8 else 0)
+    hit = np.where(n >= 8, M["rk"] <= 3, M["rk"] <= 2)[te].astype(float)
+    s5["全着順の合計のずれ（最大）"] = float(worst)
+    s5["複勝圏の10等分"] = dc = deciles(top[te], hit, M["day"][te])
+    s5["完了条件"] = {"2着": s5["2着"]["判定"], "3着": s5["3着"]["判定"], "合計が1": bool(worst < 1e-6), "8つ以上": int(sum(a[4] for a in dc))}
+    return s5, worst < 1e-6 and s5["完了条件"]["8つ以上"] >= 8
+
+
+def stage6(M, t, base, boot, odds=None, first=2017):
+    """単勝の買い目。odds は買うかどうかを決めるオッズ（省くと10分前）、first は閾値を選ぶ成績の最初の年"""
+    yr = M["day"] // 10000
+    te = yr >= 2019
+    odds = M["o10"] if odds is None else odds
+    T = {k: M[k][te] for k in ("rid", "day", "p")} | {"odds": odds[te]}
+    s6 = {}
+    tan = payouts(M)
+    ev = M["p"] * odds
+    pick, table = {}, {}
+    for Y in S3.YEARS:
+        k = (yr >= first) & (yr < Y) & np.isfinite(tan)
+        g = {q: (int((ev[k] >= q).sum()), float(tan[k][ev[k] >= q].mean()) if (ev[k] >= q).any() else 0.0) for q in GRID}
+        c = [q for q in GRID if g[q][0] >= 300]
+        pick[Y] = max(c, key=lambda q: (g[q][1], -q)) if c else None
+        table[Y] = {str(q): [a, round(b, 1)] for q, (a, b) in g.items()}
+    s6["閾値の選び方［点数・回収率］"], s6["選んだ閾値"] = table, pick
+    thr = np.array([pick.get(int(y)) or np.inf for y in yr])
+    buy = te & (ev >= thr)
+    s_ = J.seg(T["rid"])[0]
+    bn = np.add.reduceat(buy[te].astype(int), s_)
+    ret = np.add.reduceat(np.where(buy[te], tan[te], 0), s_)
+    d = np.unique(T["day"][s_], return_inverse=True)[1]
+    w = boot.w
+
+    def ratio(a, b):
+        q = (w @ np.bincount(d, a)) / np.maximum(w @ np.bincount(d, b), 1e-12)
+        return [round(float(v), 2) for v in (100 * a.sum() / b.sum(), *(100 * np.percentile(q, [2.5, 97.5])))]
+    order = np.argsort(T["day"][s_], kind="stable")
+    y6 = T["day"][s_] // 10000
+    s6["均等買い"] = {"対象": len(s_), "購入レース": int((bn > 0).sum()), "見送り": int((bn == 0).sum()), "点数": int(bn.sum()), "的中": int((ret > 0).sum()),
+                   "回収率": ratio(ret / 100, bn.astype(float)), "最大の落ち込み（100円単位）": round(drawdown(np.cumsum((ret / 100 - bn)[order])), 1),
+                   "年ごと［点数・回収率］": {int(Y): [int(bn[y6 == Y].sum()), round(float(ret[y6 == Y].sum() / max(bn[y6 == Y].sum(), 1)), 1)] for Y in S3.YEARS}}
+    f = np.zeros(te.sum())
+    bt, en = buy[te], np.r_[s_, len(T["p"])]
+    for i in np.flatnonzero(bn > 0):
+        v = slice(en[i], en[i + 1])
+        x = 0.25 * kelly(T["p"][v], T["odds"][v], bt[v])
+        f[v] = x * min(1, 0.02 / x.sum()) if x.sum() > 0 else 0
+    fs = np.add.reduceat(f, s_)
+    day_sum = np.bincount(d, fs)
+    f *= np.minimum(1, 0.10 / np.maximum(day_sum, 1e-12))[d[np.repeat(np.arange(len(s_)), np.diff(en))]]
+    fs, fr = np.add.reduceat(f, s_), np.add.reduceat(f * tan[te] / 100, s_)
+    bank = np.cumprod(1 + np.bincount(d, fr) - np.bincount(d, fs))
+    b1 = np.r_[1, bank]
+    s6["ケリー"] = {"回収率": ratio(fr, fs), "最後の資金": round(float(bank[-1]), 4), "最大の落ち込み（％）": round(float((1 - b1 / np.maximum.accumulate(b1)).max() * 100), 1),
+                 "1日の賭け金の最大（資金比）": round(float(np.bincount(d, fs).max()), 4)}
+    base = J.aligned(S2.as_pred(t.rid, t.num, base, t), t)[1]
+    fl = ratio(t.tan[base] / 100, np.ones(len(s_)))
+    s6["現行◎の単勝"] = fl
+    s6["完了条件"] = {"内訳が合う": bool((bn > 0).sum() + (bn == 0).sum() == len(s_)), "購入1,000以上": bool((bn > 0).sum() >= 1000), "現行◎以上": bool(s6["均等買い"]["回収率"][0] >= fl[0])}
+    return s6, {"買": buy[te], "点": bn, "払戻": ret}
+
+
 def main():
     name = ARGS[0]
     res = {"候補": name}
@@ -216,101 +320,18 @@ def main():
         print("段階4 未達。止まる")
         return
     # ---- 段階5
-    s5 = res["段階5"] = {}
-    lam, single = {}, {}
-    cnt = {j: np.add.reduceat((M["rk"] == j).astype(int), st) for j in (1, 2, 3)}
-    for j in (2, 3):
-        clean = np.all([cnt[i] == 1 for i in range(1, j + 1)], axis=0)
-        single[j] = clean
-        k = use & clean[r] & (M["rk"] >= j)
-        S = {a: M[a][k] for a in ("rid", "day")} | {"rk": np.where(M["rk"][k] == j, 1, 9)}
-        l_ = np.log(M["p"][k])[:, None]
-        q, W = walk(S, lambda m: l_[m], ALL[1:], 2017)
-        one = norm(l_[:, 0], S["rid"])
-        v = S["day"] // 10000 >= 2019
-        s_ = J.seg(S["rid"][v])[0]
-        y = S["rk"][v] == 1
-        L = [-np.add.reduceat(np.where(y, np.log(a[v]), 0), s_) for a in (q, one)]
-        ci = J.Boot(S["day"][v][s_]).ci(L[0] - L[1])
-        ok = ci[2] < 0
-        lam[j] = {Y: (W[Y][0] if ok else 1.0) for Y in ALL[1:]}
-        s5[f"{j}着"] = {"λ": W, "レース": len(s_), "同着で外した": int((~clean & (yr[st] >= 2019)).sum()), "損失 λ=1": round(float(L[1].mean()), 4),
-                       "差": [round(a, 5) for a in ci], "判定": "採用" if ok else "λ=1 に固定"}
-    top = np.zeros(len(r))
-    worst = 0.0
-    for i in np.flatnonzero(yr[st] >= 2019):
-        v = slice(st[i], st[i] + n[st[i]])
-        p, m, Y = M["p"][v], n[st[i]], int(yr[st[i]])
-        a, b = p ** lam[2][Y], p ** lam[3][Y]
-        P2 = p[:, None] * a[None, :] / (a.sum() - a)[:, None]
-        np.fill_diagonal(P2, 0)
-        rest = b.sum() - b[:, None] - b[None, :]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            P3 = (P2 / rest)[:, :, None] * b[None, None, :]
-        ix = np.arange(m)
-        P3[ix, ix, :] = 0
-        P3[ix, :, ix] = 0
-        P3[:, ix, ix] = 0
-        worst = max(worst, abs(P3.sum() - 1))
-        top[v] = p + P2.sum(0) + (P3.sum((0, 1)) if m >= 8 else 0)
-    hit = np.where(n >= 8, M["rk"] <= 3, M["rk"] <= 2)[te].astype(float)
-    s5["全着順の合計のずれ（最大）"] = float(worst)
-    s5["複勝圏の10等分"] = dc = deciles(top[te], hit, T["day"])
-    s5["完了条件"] = {"2着": s5["2着"]["判定"], "3着": s5["3着"]["判定"], "合計が1": bool(worst < 1e-6), "8つ以上": int(sum(a[4] for a in dc))}
+    s5, ok = stage5(M)
+    res["段階5"] = s5
     print(json.dumps(s5, ensure_ascii=False, indent=1), flush=True)
     save()
-    if not (worst < 1e-6 and s5["完了条件"]["8つ以上"] >= 8):
+    if not ok:
         print("段階5 未達。止まる")
         return
     # ---- 段階6
-    s6 = res["段階6"] = {}
-    tan = payouts(M)
-    ev = M["p"] * M["o10"]
-    pick, table = {}, {}
-    for Y in S3.YEARS:
-        k = (yr >= 2017) & (yr < Y) & np.isfinite(tan)
-        g = {q: (int((ev[k] >= q).sum()), float(tan[k][ev[k] >= q].mean()) if (ev[k] >= q).any() else 0.0) for q in GRID}
-        c = [q for q in GRID if g[q][0] >= 300]
-        pick[Y] = max(c, key=lambda q: (g[q][1], -q)) if c else None
-        table[Y] = {str(q): [a, round(b, 1)] for q, (a, b) in g.items()}
-    s6["閾値の選び方［点数・回収率］"], s6["選んだ閾値"] = table, pick
-    thr = np.array([pick.get(int(y)) or np.inf for y in yr])
-    buy = te & (ev >= thr)
-    s_ = J.seg(T["rid"])[0]
-    bn = np.add.reduceat(buy[te].astype(int), s_)
-    ret = np.add.reduceat(np.where(buy[te], tan[te], 0), s_)
-    d = np.unique(T["day"][s_], return_inverse=True)[1]
-    w = boot.w
-
-    def ratio(a, b):
-        q = (w @ np.bincount(d, a)) / np.maximum(w @ np.bincount(d, b), 1e-12)
-        return [round(float(v), 2) for v in (100 * a.sum() / b.sum(), *(100 * np.percentile(q, [2.5, 97.5])))]
-    order = np.argsort(T["day"][s_], kind="stable")
-    y6 = T["day"][s_] // 10000
-    s6["均等買い"] = {"対象": len(s_), "購入レース": int((bn > 0).sum()), "見送り": int((bn == 0).sum()), "点数": int(bn.sum()), "的中": int((ret > 0).sum()),
-                   "回収率": ratio(ret / 100, bn.astype(float)), "最大の落ち込み（100円単位）": round(drawdown(np.cumsum((ret / 100 - bn)[order])), 1),
-                   "年ごと［点数・回収率］": {int(Y): [int(bn[y6 == Y].sum()), round(float(ret[y6 == Y].sum() / max(bn[y6 == Y].sum(), 1)), 1)] for Y in S3.YEARS}}
-    f = np.zeros(te.sum())
-    bt, en = buy[te], np.r_[s_, len(T["p"])]
-    for i in np.flatnonzero(bn > 0):
-        v = slice(en[i], en[i + 1])
-        x = 0.25 * kelly(T["p"][v], T["o10"][v], bt[v])
-        f[v] = x * min(1, 0.02 / x.sum()) if x.sum() > 0 else 0
-    fs = np.add.reduceat(f, s_)
-    day_sum = np.bincount(d, fs)
-    f *= np.minimum(1, 0.10 / np.maximum(day_sum, 1e-12))[d[np.repeat(np.arange(len(s_)), np.diff(en))]]
-    fs, fr = np.add.reduceat(f, s_), np.add.reduceat(f * tan[te] / 100, s_)
-    bank = np.cumprod(1 + np.bincount(d, fr) - np.bincount(d, fs))
-    b1 = np.r_[1, bank]
-    s6["ケリー"] = {"回収率": ratio(fr, fs), "最後の資金": round(float(bank[-1]), 4), "最大の落ち込み（％）": round(float((1 - b1 / np.maximum.accumulate(b1)).max() * 100), 1),
-                 "1日の賭け金の最大（資金比）": round(float(np.bincount(d, fs).max()), 4)}
-    base = J.aligned(S2.as_pred(t.rid, t.num, R["base"], t), t)[1]
-    fl = ratio(t.tan[base] / 100, np.ones(len(s_)))
-    s6["現行◎の単勝"] = fl
-    s6["完了条件"] = {"内訳が合う": bool((bn > 0).sum() + (bn == 0).sum() == len(s_)), "購入1,000以上": bool((bn > 0).sum() >= 1000), "現行◎以上": bool(s6["均等買い"]["回収率"][0] >= fl[0])}
+    s6, _ = stage6(M, t, R["base"], boot)
+    res["段階6"] = s6
     print(json.dumps(s6, ensure_ascii=False, indent=1), flush=True)
     save()
-
 
 if __name__ == "__main__":
     main()
